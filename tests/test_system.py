@@ -102,6 +102,31 @@ async def test_screenshot_after_an_action_shows_its_effect(start) -> None:
         assert red < 30 < 180 < green
 
 
+async def test_the_safety_check_sees_the_effect_of_the_last_action(start) -> None:
+    guardian = ScriptedGuardian([Verdict(True, "", "")] * 2)
+    click = Click(at=Point(x=1, y=1))
+    system = await start(LOOK, acts(do("a", click)), acts(do("b", click)), says("ok"), guardian=guardian)
+
+    def repaint(event: tuple[object, ...]) -> None:
+        if event[0] == "up":
+            system.screen.color = (10, 200, 90)
+
+    system.input.on_event = repaint
+    assert await system.ask("go") is TurnOutcome.COMPLETED
+    with Image.open(io.BytesIO(guardian.questions[1].screenshot.png)) as image:
+        red, green, _ = image.getpixel((5, 5))
+        assert red < 30 < 180 < green
+
+
+async def test_the_safety_check_sees_where_a_click_lands(start) -> None:
+    guardian = ScriptedGuardian([Verdict(True, "", "")])
+    system = await start(LOOK, acts(do("a", Click(at=Point(x=200, y=100)))), says("ok"), guardian=guardian)
+    await system.ask("go")
+    with Image.open(io.BytesIO(guardian.questions[0].screenshot.png)) as image:
+        assert image.getpixel((216, 100)) == (255, 0, 255)
+        assert max(abs(a - b) for a, b in zip(image.getpixel((200, 100)), (200, 60, 30), strict=True)) <= 4
+
+
 async def test_user_input_interrupts_and_the_rest_is_not_run(start) -> None:
     system = await start(
         LOOK,

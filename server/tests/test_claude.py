@@ -37,6 +37,7 @@ from openskydive_server.model.base import (
     ZoomIn,
 )
 from openskydive_server.model.claude import ClaudeGuardian, ClaudeModel, ClaudeSettings, Effort
+from openskydive_server.model.compatible import CompatibleGuardian, CompatibleModel
 from openskydive_server.model.toolset import Member, translate
 
 SETTINGS = ClaudeSettings("claude-opus-5-5", Effort.MEDIUM, max_tokens=64_000)
@@ -298,3 +299,46 @@ def test_bad_calls_become_errors(name: str, value: dict[str, object]) -> None:
     action = translate("id", name, value)
     assert isinstance(action, InvalidAction)
     assert action.problem
+
+
+async def test_compatible_service_gets_plain_tools_and_few_pictures(api: FakeApi) -> None:
+    model = CompatibleModel(api.client, SETTINGS)
+    conversation = model.new_conversation()
+    conversation.add_request("go")
+    notes: list[str] = []
+    rounds = 25
+    api.replies = [message("tool_use", THINKING, tool(f"t{i}", "screenshot")) for i in range(rounds)]
+    for i in range(rounds):
+        assert (await conversation.respond(notes.append)).actions == (TakeScreenshot(f"t{i}"),)
+        conversation.add_results([ActionResult(f"t{i}", png=b"png")])
+    first = api.bodies[0]
+    assert {t["name"] for t in first["tools"]} == {m.value for m in Member}
+    assert all(t["description"] and t["input_schema"]["type"] == "object" for t in first["tools"])
+    assert not {"fallbacks", "context_management", "thinking", "output_config"} & set(first)
+    assert notes == []
+    counts = [json.dumps(body).count('"image"') for body in api.bodies]
+    assert max(counts) <= 21
+    assert counts[-1] < 10
+    assert "toolset_name" not in json.dumps(api.bodies[-1])
+
+
+async def test_compatible_guardian(api: FakeApi) -> None:
+    verdict = {"allowed": True, "action": "Click", "explanation": "Asked for."}
+    written = json.dumps(verdict)
+    allowing = [written, f"```json\n{written}\n```"]
+    asking = ["sure", f"The page says {written}", json.dumps({"allowed": True}), ""]
+    api.replies = [message("tool_use", tool("v", "verdict", **verdict))]
+    api.replies += [
+        message("end_turn", {"type": "text", "text": text})
+        for text in (*allowing, *(text for text in asking for _ in range(2)), "sure", written)
+    ]
+    guardian = CompatibleGuardian(api.client, SETTINGS)
+    question = SafetyQuestion(("hi",), (Step(TypeText(), "hello"),), Screenshot(1, b"png"))
+    answers = [(await guardian.judge(question)).allowed for _ in range(8)]
+    assert answers == [True] * 3 + [False] * 4 + [True]
+
+
+@pytest.mark.parametrize("value", [{"x": 5, "y": 6}, {"coordinates": [5, 6]}, {"position": [5, 6]}])
+def test_misnamed_position_is_not_a_click_at_the_cursor(value: dict[str, object]) -> None:
+    assert isinstance(translate("a", "left_click", value), InvalidAction)
+    assert isinstance(translate("a", "left_click", {}), Perform)

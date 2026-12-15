@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import io
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import cast
 
 import av
 from av.video.codeccontext import VideoCodecContext
 from av.video.reformatter import ColorRange, Colorspace
-from PIL import Image
+from PIL import Image, ImageDraw
 
+from openskydive_protocol.commands import Point
 from openskydive_protocol.geometry import ImageLimits, Size
 from openskydive_protocol.video import BinaryKind, FrameMessage
 
@@ -43,6 +45,22 @@ def enlarge(png: bytes, limits: ImageLimits) -> bytes:
     size = limits.fit(Size(image.width * factor, image.height * factor))
     buffer = io.BytesIO()
     image.resize((size.width, size.height), Image.Resampling.LANCZOS).save(buffer, "PNG", compress_level=1)
+    return buffer.getvalue()
+
+
+def mark_positions(png: bytes, points: Sequence[Point]) -> bytes:
+    """Draw a ring around each point. Models misjudge which of two neighbouring buttons a coordinate hits."""
+    if not points:
+        return png
+    with Image.open(io.BytesIO(png)) as image:
+        marked = image.convert("RGB")
+    draw = ImageDraw.Draw(marked)
+    # White on both sides of the colour keeps the ring visible on any background.
+    for radius, color in ((17, "white"), (16, "#ff00ff"), (15, "#ff00ff"), (14, "white")):
+        for p in points:
+            draw.ellipse((p.x - radius, p.y - radius, p.x + radius, p.y + radius), outline=color)
+    buffer = io.BytesIO()
+    marked.save(buffer, "PNG", compress_level=1)
     return buffer.getvalue()
 
 

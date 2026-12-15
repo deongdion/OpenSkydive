@@ -6,7 +6,17 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
-from openskydive_protocol.commands import CommandStatus, Inspect, ReadCursor
+from openskydive_protocol.commands import (
+    Click,
+    Command,
+    CommandStatus,
+    Drag,
+    Inspect,
+    Move,
+    Point,
+    ReadCursor,
+    Scroll,
+)
 from openskydive_protocol.messages import CommandResult, TurnOutcome
 
 from .desktop import Desktop
@@ -21,12 +31,13 @@ from .model.base import (
     Perform,
     Reply,
     SafetyQuestion,
+    Screenshot,
     StopKind,
     TakeScreenshot,
     Verdict,
     ZoomIn,
 )
-from .screen import enlarge
+from .screen import enlarge, mark_positions
 from .store import EventKind
 
 # The wording the computer tool's documentation asks for.
@@ -60,6 +71,16 @@ def _describe(result: CommandResult) -> str:
         parts.append(f"({result.reason.value})")
     text = " ".join(parts)
     return f"{text}: {result.detail}" if result.detail else text
+
+
+def _positions(command: Command) -> tuple[Point, ...]:
+    match command:
+        case Click(at=Point() as at) | Scroll(at=Point() as at) | Move(to=at):
+            return (at,)
+        case Drag(start=start, end=end):
+            return (start, end)
+        case _:
+            return ()
 
 
 class Agent:
@@ -145,7 +166,10 @@ class Agent:
         steps = tuple(a.step for a in actions if isinstance(a, Perform))
         if self._guardian is None or not any(step.command.can_change_state for step in steps):
             return True
-        question = SafetyQuestion(tuple(self._trusted), steps, await self._desktop.screenshot())
+        shot = await self._desktop.screenshot(self._last_action_us)
+        points = [point for step in steps for point in _positions(step.command)]
+        marked = Screenshot(shot.sequence, await asyncio.to_thread(mark_positions, shot.png, points))
+        question = SafetyQuestion(tuple(self._trusted), steps, marked)
         try:
             verdict = await self._guardian.judge(question)
         except ModelError as error:

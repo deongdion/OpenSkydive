@@ -10,6 +10,7 @@ import os
 import secrets
 import sys
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 
 import anthropic
@@ -17,12 +18,18 @@ from aiohttp import web
 
 from .app import Service, ServiceSettings
 from .model.claude import ClaudeGuardian, ClaudeModel, ClaudeSettings, Effort, has_credentials
+from .model.compatible import CompatibleGuardian, CompatibleModel
 from .store import Store
 
 TOKEN_VARIABLE = "OPENSKYDIVE_TOKEN"
 _PURGE_SECONDS = 60 * 60
 
 log = logging.getLogger("openskydive_server")
+
+
+class ApiKind(StrEnum):
+    CLAUDE = "claude"
+    COMPATIBLE = "compatible"
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,6 +40,7 @@ class Settings:
     retention_days: float
     operator: ClaudeSettings
     guardian: ClaudeSettings | None
+    api: ApiKind
     service: ServiceSettings
     token_is_new: bool
 
@@ -43,7 +51,14 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--data", type=Path, default=Path.home() / ".openskydive", help="record directory")
     parser.add_argument("--retention-days", type=float, default=30, help="delete older records")
-    parser.add_argument("--model", default="claude-opus-5-5")
+    parser.add_argument(
+        "--api",
+        type=ApiKind,
+        choices=list(ApiKind),
+        default=ApiKind.CLAUDE,
+        help="`compatible`: another model behind an Anthropic-style API at ANTHROPIC_BASE_URL",
+    )
+    parser.add_argument("--model", help="default with --api claude: claude-opus-5-5")
     parser.add_argument("--effort", type=Effort, choices=list(Effort), default=Effort.MEDIUM)
     parser.add_argument("--guardian-model", help="model of the safety check (default: the same as --model)")
     parser.add_argument("--no-guardian", action="store_true", help="run steps without a safety check")
@@ -53,17 +68,22 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
     if options.retention_days <= 0:
         parser.error("--retention-days must be more than 0")
 
+    if options.model is None and options.api is ApiKind.COMPATIBLE:
+        parser.error("--api compatible needs --model")
+
     token = os.environ.get(TOKEN_VARIABLE)
-    guardian_model = options.guardian_model or options.model
+    model = options.model or "claude-opus-5-5"
+    guardian_model = options.guardian_model or model
     return Settings(
         host=options.host,
         port=options.port,
         database=options.data / "record.sqlite3",
         retention_days=options.retention_days,
-        operator=ClaudeSettings(options.model, options.effort, max_tokens=64_000),
+        operator=ClaudeSettings(model, options.effort, max_tokens=64_000),
         guardian=None
         if options.no_guardian
         else ClaudeSettings(guardian_model, Effort.LOW, max_tokens=16_000),
+        api=options.api,
         service=ServiceSettings(
             token=token or secrets.token_urlsafe(32),
             max_sessions=options.max_sessions,
@@ -89,8 +109,11 @@ async def serve(settings: Settings) -> None:
     if not has_credentials(client):
         sys.exit("No Claude credentials found. Run `ant auth login`, or set ANTHROPIC_API_KEY.")
     store = Store(settings.database)
-    guardian = ClaudeGuardian(client, settings.guardian) if settings.guardian else None
-    service = Service(settings.service, ClaudeModel(client, settings.operator), guardian, store)
+    compatible = settings.api is ApiKind.COMPATIBLE
+    model_type = CompatibleModel if compatible else ClaudeModel
+    guardian_type = CompatibleGuardian if compatible else ClaudeGuardian
+    guardian = guardian_type(client, settings.guardian) if settings.guardian else None
+    service = Service(settings.service, model_type(client, settings.operator), guardian, store)
     runner = web.AppRunner(service.application())
     await runner.setup()
     purge = asyncio.create_task(_purge_regularly(store, settings.retention_days))

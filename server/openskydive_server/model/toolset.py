@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Annotated, Any, Final
 
-from pydantic import Field, TypeAdapter, ValidationError
+from pydantic import ConfigDict, Field, TypeAdapter, ValidationError, with_config
 
 from openskydive_protocol.commands import (
     ButtonDown,
@@ -65,20 +65,25 @@ _Region = tuple[Coordinate, Coordinate, Coordinate, Coordinate]
 _Seconds = Annotated[float, Field(ge=0, le=100)]
 
 
-# One dataclass per input shape; the field names are the tool's.
+# One dataclass per input shape; the field names are the tool's. Unknown names are refused: ignoring a
+# misnamed `coordinate` would turn a click into a click wherever the cursor happens to be.
+_strict = with_config(ConfigDict(extra="forbid"))
 
 
+@_strict
 @dataclass(frozen=True, slots=True)
 class _NoInput:
     pass
 
 
+@_strict
 @dataclass(frozen=True, slots=True)
 class _ClickInput:
     coordinate: _Pair | None = None
     text: str | None = None
 
 
+@_strict
 @dataclass(frozen=True, slots=True)
 class _DragInput:
     start_coordinate: _Pair
@@ -86,11 +91,13 @@ class _DragInput:
     text: str | None = None
 
 
+@_strict
 @dataclass(frozen=True, slots=True)
 class _MoveInput:
     coordinate: _Pair
 
 
+@_strict
 @dataclass(frozen=True, slots=True)
 class _ScrollInput:
     scroll_direction: ScrollDirection
@@ -99,28 +106,33 @@ class _ScrollInput:
     text: str | None = None
 
 
+@_strict
 @dataclass(frozen=True, slots=True)
 class _KeyInput:
     text: str
     repeat: Annotated[int, Field(ge=1, le=100)] | None = None
 
 
+@_strict
 @dataclass(frozen=True, slots=True)
 class _HoldInput:
     text: str
     duration: _Seconds
 
 
+@_strict
 @dataclass(frozen=True, slots=True)
 class _TypeInput:
     text: Annotated[str, Field(min_length=1)]
 
 
+@_strict
 @dataclass(frozen=True, slots=True)
 class _WaitInput:
     duration: _Seconds
 
 
+@_strict
 @dataclass(frozen=True, slots=True)
 class _ZoomInput:
     region: _Region
@@ -202,6 +214,42 @@ _STEPS: dict[Member, _Translation] = {
     Member.WAIT: _translation(_WaitInput, lambda v: Step(Wait(duration_ms=_milliseconds(v.duration)))),
 }
 _ZOOM: TypeAdapter[_ZoomInput] = TypeAdapter(_ZoomInput)
+
+
+_DESCRIPTIONS = {
+    Member.SCREENSHOT: "Take a screenshot. All coordinates are pixels of the latest one.",
+    Member.ZOOM: "Look closely at a region [left, top, right, bottom] of the screenshot.",
+    Member.LEFT_CLICK: "Click at a position, or at the cursor. `text` holds modifier keys such as ctrl.",
+    Member.RIGHT_CLICK: "Click with the right button.",
+    Member.MIDDLE_CLICK: "Click with the middle button.",
+    Member.DOUBLE_CLICK: "Double-click.",
+    Member.TRIPLE_CLICK: "Triple-click, which usually selects a line or paragraph.",
+    Member.LEFT_CLICK_DRAG: "Drag with the left button from one position to another.",
+    Member.LEFT_MOUSE_DOWN: "Press the left button and keep it down.",
+    Member.LEFT_MOUSE_UP: "Release the left button.",
+    Member.MOUSE_MOVE: "Move the cursor without clicking.",
+    Member.CURSOR_POSITION: "Get the position of the cursor.",
+    Member.SCROLL: "Scroll by a number of wheel notches.",
+    Member.KEY: "Press a key or combination such as Return or ctrl+s.",
+    Member.HOLD_KEY: "Hold a key or combination for some seconds.",
+    Member.TYPE: "Type text where the keyboard focus is.",
+    Member.WAIT: "Wait for some seconds.",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class ToolDefinition:
+    """A member of the toolset written out, for models that do not have it built in."""
+
+    name: str
+    description: str
+    schema: dict[str, object]
+
+
+def definitions() -> list[ToolDefinition]:
+    inputs = {member: translation.inputs for member, translation in _STEPS.items()}
+    inputs |= {Member.SCREENSHOT: TypeAdapter(_NoInput), Member.ZOOM: _ZOOM}
+    return [ToolDefinition(m.value, _DESCRIPTIONS[m], inputs[m].json_schema()) for m in Member]
 
 
 def _problem(error: ValueError) -> str:
