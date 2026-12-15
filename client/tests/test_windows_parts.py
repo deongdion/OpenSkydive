@@ -1,0 +1,87 @@
+"""The Windows pieces that can be checked without injecting input or showing a window."""
+
+from __future__ import annotations
+
+import ctypes
+import sys
+import time
+from typing import Any
+
+import pytest
+
+if sys.platform != "win32":
+    pytest.skip("Windows only", allow_module_level=True)
+
+from openskydive_client.desktop import windows as win
+from openskydive_client.session import ConnectionState
+from openskydive_client.window import MainWindow
+from openskydive_protocol.keys import KeyChord
+from openskydive_protocol.messages import TurnOutcome
+
+
+def test_structures_have_the_sizes_windows_expects() -> None:
+    # 64-bit sizes from the Windows SDK headers. SendInput and Raw Input reject anything else.
+    assert ctypes.sizeof(win._INPUT) == 40
+    assert ctypes.sizeof(win._RAWINPUTHEADER) == 24
+    assert ctypes.sizeof(win._RAWMOUSE) == 24
+    assert ctypes.sizeof(win._RAWKEYBOARD) == 16
+    assert ctypes.sizeof(win._RAWINPUT) == 48
+    assert ctypes.sizeof(win._RAWINPUTDEVICE) == 16
+
+
+def test_chords_resolve_to_keys() -> None:
+    backend = win.WindowsInput()
+    assert backend.resolve(KeyChord.parse("ctrl+shift+S")) == (win.Vk.CONTROL, win.Vk.SHIFT, ord("S"))
+    assert backend.resolve(KeyChord.parse("Return")) == (win.Vk.RETURN,)
+    assert backend.resolve(KeyChord.parse("A")) == (win.Vk.SHIFT, ord("A"))
+
+
+def test_monitor_starts_and_stops() -> None:
+    monitor = win.WindowsActivityMonitor()
+    monitor.start(lambda action: None, lambda: None)
+    assert monitor._window
+    monitor.close()
+    assert monitor._thread is not None
+    assert not monitor._thread.is_alive()
+
+
+def test_window_shows_and_answers_an_approval() -> None:
+    calls: list[tuple[Any, ...]] = []
+
+    class Session:
+        def decide(self, *values: Any) -> None:
+            calls.append(("decide", *values))
+
+        def request(self, *values: Any) -> None:
+            calls.append(("request", *values))
+
+    window = MainWindow(lambda action: action(Session()), "keys")  # type: ignore[arg-type]
+    root = window._root
+    # Never shown: withdrawn before Tk maps it.
+    root.withdraw()
+
+    def settle() -> None:
+        end = time.monotonic() + 0.2
+        while time.monotonic() < end:
+            root.update()
+
+    try:
+        window.state_changed(ConnectionState.WORKING)
+        window.assistant_said("Looking", False)
+        window.approval_needed("check", "Send the mail", "It cannot be undone.")
+        settle()
+        assert "being sent" in window._state.get()
+        assert "Send the mail" in window._card_text.get()
+        assert window._card.winfo_manager() == "grid"
+        window._decide(True)
+        window._decide(True)
+        assert calls == [("decide", "check", True)]
+        assert window._card.winfo_manager() == ""
+        window._entry.insert("1.0", "  do it  ")
+        window._submit()
+        assert calls[-1] == ("request", "do it")
+        window.turn_finished(TurnOutcome.COMPLETED)
+        settle()
+        assert "Done." in window._log.get("1.0", "end")
+    finally:
+        root.destroy()
