@@ -41,6 +41,7 @@ from .toolset import TOOLSET_NAME, TOOLSET_TYPE, translate
 # Image limits of Claude 4.7 and later, from the vision documentation.
 IMAGE_LIMITS = ImageLimits(max_edge=2576, max_tokens=4784, patch=28)
 
+_COMPACTION_BETA = "compact-2026-01-12"
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
 _UPDATES_BETA = "thinking-display-updates-2026-08-18"
 
@@ -149,6 +150,9 @@ class ClaudeConversation:
     def add_request(self, text: str) -> None:
         self._requests.append(_text(text))
 
+    def note_stopped(self) -> None:
+        self.add_request("[The user stopped the task above. Do not continue it unless they ask again.]")
+
     def add_results(self, results: list[ActionResult]) -> None:
         self._results += [_result(result) for result in results]
 
@@ -164,7 +168,9 @@ class ClaudeConversation:
                 thinking={"type": "adaptive", "display": "updates"},
                 output_config={"effort": self._settings.effort.value},
                 cache_control={"type": "ephemeral"},
-                betas=[_FALLBACK_BETA, _UPDATES_BETA],
+                betas=[_FALLBACK_BETA, _UPDATES_BETA, _COMPACTION_BETA],
+                # Screenshots would otherwise fill the request (76 of 2560x1440 reach the 128 MB limit).
+                context_management={"edits": [{"type": "compact_20260112"}]},
                 fallbacks="default",
             ) as stream:
                 async for event in stream:
@@ -178,6 +184,9 @@ class ClaudeConversation:
         calls = [b for b in message.content if b.type == "tool_use"]
         if stop in (StopKind.ACTIONS, StopKind.FINISHED):
             self._history += [turn, {"role": "assistant", "content": message.content}]
+            if any(b.type == "compaction" and b.content for b in message.content):
+                # Its summary replaces everything before it.
+                del self._history[:-1]
             self._results, self._requests = [], []
         elif stop is StopKind.REFUSED:
             # Drop the refused request, or it would be sent again with the next one. Results must stay.

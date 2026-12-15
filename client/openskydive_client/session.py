@@ -111,6 +111,8 @@ class ClientSession:
         self._revision = 0
         self._unaccepted: InputText | None = None
         self._busy = False
+        self._stopping = False
+        """Stop was pressed, and the server has not confirmed it yet."""
 
     # Actions of the person
 
@@ -124,9 +126,13 @@ class ClientSession:
             self._send(self._unaccepted)
 
     def stop(self) -> None:
+        # Also refuses commands that the server sent before it learns about this.
+        self.executor.set_revision(None)
         self.executor.stop()
+        self._video.stop()
         self._unaccepted = None
         if self._busy:
+            self._stopping = True
             self._send(TurnCancel())
 
     def decide(self, check_id: str, approved: bool) -> None:
@@ -214,6 +220,10 @@ class ClientSession:
                     raise FatalConnectionError("the server sent a message this client cannot read") from error
                 established |= isinstance(parsed, SessionCreated)
                 self._handle(parsed)
+        except asyncio.CancelledError:
+            # Tell the server that this is a goodbye, not a lost connection.
+            await socket.close(code=aiohttp.WSCloseCode.GOING_AWAY)
+            raise
         finally:
             self._socket = None
             self._limits = None
@@ -236,6 +246,7 @@ class ClientSession:
             case InputAccepted(revision=revision):
                 if self._unaccepted is not None and self._unaccepted.revision == revision:
                     self._unaccepted = None
+                    self._stopping = False
             case CommandBegin():
                 self.executor.begin(message)
             case CommandDelta():
@@ -251,28 +262,38 @@ class ClientSession:
             case SafetyStarted() | SafetyFinished() | TurnStarted():
                 pass
             case TurnFinished(outcome=outcome):
-                if self._unaccepted is None:
-                    self._busy = False
-                    self._video.stop()
-                    self._view.state_changed(ConnectionState.READY)
-                self._view.turn_finished(outcome)
+                self._stopping = False
+                if self._busy and self._unaccepted is None:
+                    self._finished(outcome)
             case ServerError(message=text, fatal=fatal):
                 if fatal:
                     raise FatalConnectionError(text)
                 self._view.failed(text)
 
+    def _finished(self, outcome: TurnOutcome) -> None:
+        self._busy = False
+        self._video.stop()
+        self._view.state_changed(ConnectionState.READY)
+        self._view.turn_finished(outcome)
+
     def _session_created(self, message: SessionCreated) -> None:
         self._limits = message.image_limits
         if not message.resumed and self._session_id is not None:
             self._view.failed("the server no longer has the earlier conversation; a new one has started")
-            self._busy = self._unaccepted is not None
+            self._stopping = False
+            if self._busy and self._unaccepted is None:
+                self._finished(TurnOutcome.FAILED)
         self._session_id = message.session_id
         if not message.resumed and self._unaccepted is None:
             self._revision = message.revision
             self.executor.set_revision(self._revision)
-        if self._busy:
+        if self._stopping:
+            self._send(TurnCancel())
+        if self._unaccepted is not None:
             self._start_working()
-            if self._unaccepted is not None:
-                self._send(self._unaccepted)
+            self._send(self._unaccepted)
+        elif self._busy:
+            if not self._stopping:
+                self._start_working()
         else:
             self._view.state_changed(ConnectionState.READY)

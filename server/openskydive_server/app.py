@@ -55,6 +55,7 @@ class _Reject(Exception):
 @dataclass(slots=True)
 class _Entry:
     session: Session
+    socket: web.WebSocketResponse
     expiry: asyncio.TimerHandle | None = field(default=None)
 
 
@@ -113,24 +114,34 @@ class Service:
 
     async def _serve(self, socket: web.WebSocketResponse) -> None:
         start = await self._read_start(socket)
-        entry, resumed = await self._open_session(start)
+        entry, resumed = await self._open_session(start, socket)
         outbox: Outbox = asyncio.Queue()
         writer = asyncio.create_task(self._write(socket, outbox))
         entry.session.attach(outbox, resumed)
         log.info("session %s: %s", entry.session.id, "resumed" if resumed else "started")
         try:
             async for message in socket:
+                if entry.socket is not socket:
+                    break
                 if message.type is WSMsgType.TEXT:
                     await self._receive_text(entry.session, message.data)
                 elif message.type is WSMsgType.BINARY:
                     await self._receive_binary(entry.session, message.data)
         finally:
-            entry.session.detach()
             writer.cancel()
             await asyncio.gather(writer, return_exceptions=True)
+            if entry.socket is socket:
+                self._disconnected(entry)
+
+    def _disconnected(self, entry: _Entry) -> None:
+        entry.session.detach()
+        if entry.socket.close_code == WSCloseCode.GOING_AWAY:
+            # The person closed the client; nobody will come back for this session.
+            self._expire(entry.session.id)
+        else:
             loop = asyncio.get_running_loop()
             entry.expiry = loop.call_later(self._settings.reconnect_seconds, self._expire, entry.session.id)
-            log.info("session %s: disconnected", entry.session.id)
+        log.info("session %s: disconnected", entry.session.id)
 
     async def _read_start(self, socket: web.WebSocketResponse) -> SessionStart:
         try:
@@ -146,11 +157,15 @@ class Service:
             )
         return start
 
-    async def _open_session(self, start: SessionStart) -> tuple[_Entry, bool]:
+    async def _open_session(self, start: SessionStart, socket: web.WebSocketResponse) -> tuple[_Entry, bool]:
         known = self._entries.get(start.resume_session_id or "")
         if known is not None:
             if known.session.desktop.connected:
-                raise _Reject(ErrorCode.SESSION_IN_USE, "the session is connected elsewhere")
+                # The old connection is dead and only this side has not noticed yet. The id is secret, so
+                # whoever knows it is the same client.
+                known.session.detach()
+                self._keep(asyncio.ensure_future(self._close(known.socket)))
+            known.socket = socket
             if known.expiry is not None:
                 known.expiry.cancel()
                 known.expiry = None
@@ -166,7 +181,7 @@ class Service:
             frame_seconds=self._settings.frame_seconds,
             step_limit=self._settings.step_limit,
         )
-        entry = self._entries[session.id] = _Entry(session)
+        entry = self._entries[session.id] = _Entry(session, socket)
         await self._store.add_session(session.id, start.platform.value)
         return entry, False
 
@@ -175,9 +190,15 @@ class Service:
         if entry is not None:
             if entry.expiry is not None:
                 entry.expiry.cancel()
-            task = asyncio.ensure_future(entry.session.close())
-            self._closing.add(task)
-            task.add_done_callback(self._closing.discard)
+            self._keep(asyncio.ensure_future(entry.session.close()))
+
+    def _keep(self, task: asyncio.Task[None]) -> None:
+        self._closing.add(task)
+        task.add_done_callback(self._closing.discard)
+
+    @staticmethod
+    async def _close(socket: web.WebSocketResponse) -> None:
+        await socket.close()
 
     @staticmethod
     async def _receive_text(session: Session, data: str) -> None:

@@ -102,6 +102,10 @@ class Conversation(Protocol):
 
     def add_request(self, text: str) -> None: ...
 
+    def note_stopped(self) -> None:
+        """The person stopped the task, so what they asked for before no longer stands."""
+        ...
+
     def add_results(self, results: list[ActionResult]) -> None:
         """Exactly one result for every action of the last reply."""
         ...

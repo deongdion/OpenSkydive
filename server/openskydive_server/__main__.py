@@ -50,6 +50,8 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
     parser.add_argument("--step-limit", type=int, default=200, help="model replies per turn")
     parser.add_argument("--max-sessions", type=int, default=8)
     options = parser.parse_args(arguments)
+    if options.retention_days <= 0:
+        parser.error("--retention-days must be more than 0")
 
     token = os.environ.get(TOKEN_VARIABLE)
     guardian_model = options.guardian_model or options.model

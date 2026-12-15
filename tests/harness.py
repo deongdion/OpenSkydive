@@ -133,12 +133,16 @@ class ScriptedModel:
         default_factory=lambda: ImageLimits(max_edge=2576, max_tokens=4784, patch=28)
     )
     gate: asyncio.Event | None = None
+    stops: int = 0
 
     def new_conversation(self) -> ScriptedModel:
         return self
 
     def add_request(self, text: str) -> None:
         self.requests.append(text)
+
+    def note_stopped(self) -> None:
+        self.stops += 1
 
     def add_results(self, results: list[ActionResult]) -> None:
         self.results.append(results)
@@ -195,6 +199,11 @@ class System:
     service: Service
     store: Store
     url: str
+    running: asyncio.Task[None]
+
+    async def quit(self) -> None:
+        self.running.cancel()
+        await asyncio.gather(self.running, return_exceptions=True)
 
     def user_does(self, action: UserAction) -> None:
         """As the monitor thread would report it."""
@@ -269,7 +278,7 @@ async def start(tmp_path: Path) -> AsyncIterator[Callable[..., object]]:
             store.close()
 
         cleanup.append(stop)
-        return System(model, screen, chosen.backend, activity, view, client, service, store, url)
+        return System(model, screen, chosen.backend, activity, view, client, service, store, url, running)
 
     yield build
     for stop in cleanup:

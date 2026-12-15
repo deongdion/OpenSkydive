@@ -79,7 +79,9 @@ class Store:
 
     async def purge(self, older_than_days: float) -> int:
         limit = time.time() - older_than_days * _DAY
-        return await asyncio.to_thread(self._write, "DELETE FROM session WHERE created_at < ?", (limit,))
+        sql = """DELETE FROM session WHERE created_at < ?1
+                 AND NOT EXISTS (SELECT 1 FROM event WHERE session_id = session.id AND at >= ?1)"""
+        return await asyncio.to_thread(self._write, sql, (limit,))
 
     def events(self, session_id: str) -> list[StoredEvent]:
         sql = "SELECT at, kind, body FROM event WHERE session_id = ? ORDER BY id"

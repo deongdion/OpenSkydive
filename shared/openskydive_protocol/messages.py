@@ -48,7 +48,6 @@ class ErrorCode(StrEnum):
     UNSUPPORTED_VERSION = "unsupported_version"
     INVALID_MESSAGE = "invalid_message"
     TOO_MANY_SESSIONS = "too_many_sessions"
-    SESSION_IN_USE = "session_in_use"
     MODEL_AUTHENTICATION = "model_authentication"
     MODEL_RATE_LIMITED = "model_rate_limited"
     MODEL_UNAVAILABLE = "model_unavailable"

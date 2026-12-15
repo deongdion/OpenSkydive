@@ -76,6 +76,10 @@ def _delta(block: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]
                 {"type": "thinking_delta", "thinking": block["thinking"]},
                 {"type": "signature_delta", "signature": block["signature"]},
             ]
+        case "compaction":
+            delta = {"type": "compaction_delta", "content": block["content"]}
+            delta["encrypted_content"] = block["encrypted_content"]
+            return {**block, "content": None, "encrypted_content": None}, [delta]
         case _:
             text = json.dumps(block["input"])
             return {**block, "input": {}}, [{"type": "input_json_delta", "partial_json": text}]
@@ -165,6 +169,30 @@ async def test_conversation_on_the_wire(api: FakeApi) -> None:
     assert image["content"][0]["source"]["data"] == "cG5n"
     assert failure["is_error"] is True
     assert request == {"type": "text", "text": "and hurry"}
+
+
+async def test_compaction_replaces_the_history(api: FakeApi) -> None:
+    """Without it 76 screenshots of 2560x1440 would make every further request fail."""
+    summary = {"type": "compaction", "content": "so far", "encrypted_content": "opaque"}
+    api.replies = [
+        message("tool_use", tool("t1", "screenshot")),
+        message("tool_use", summary, tool("t2", "screenshot")),
+        message("end_turn", {"type": "text", "text": "ok"}),
+    ]
+    conversation = ClaudeModel(api.client, SETTINGS).new_conversation()
+    conversation.add_request("go")
+    await conversation.respond(lambda _: None)
+    conversation.add_results([ActionResult("t1", png=b"old picture")])
+    reply = await conversation.respond(lambda _: None)
+    assert reply.actions == (TakeScreenshot("t2"),)
+    conversation.add_results([ActionResult("t2", png=b"new picture")])
+    await conversation.respond(lambda _: None)
+    assert api.bodies[0]["context_management"] == {"edits": [{"type": "compact_20260112"}]}
+    assert "compact-2026-01-12" in api.betas[0]
+    first, second = api.bodies[2]["messages"]
+    assert [b["type"] for b in first["content"]] == ["compaction", "tool_use"]
+    assert first["content"][0]["content"] == "so far"
+    assert second["content"][0]["tool_use_id"] == "t2"
 
 
 async def test_refused_request_is_not_repeated(api: FakeApi) -> None:

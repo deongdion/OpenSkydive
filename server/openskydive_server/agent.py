@@ -89,6 +89,11 @@ class Agent:
     def drop_requests(self) -> None:
         self._waiting.clear()
 
+    def note_stopped(self) -> None:
+        """Keep both the model and the guardian from taking the stopped request for a standing order."""
+        self._conversation.note_stopped()
+        self._trusted.append("(the user stopped the task at this point)")
+
     def _take_requests(self) -> None:
         for request in self._waiting:
             self._conversation.add_request(request.text)

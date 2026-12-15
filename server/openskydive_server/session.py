@@ -58,6 +58,8 @@ class Session:
         self._agent = Agent(model, guardian, self.desktop, hooks, step_limit)
         self._revision = 0
         self._turn: asyncio.Task[None] | None = None
+        self._attempt: asyncio.Task[TurnOutcome] | None = None
+        self._last_outcome: TurnOutcome | None = None
         self._closing = False
         self._question: SafetyFinished | None = None
         self._answer: asyncio.Future[bool] | None = None
@@ -76,9 +78,9 @@ class Session:
         )
         if self._question is not None:
             self.desktop.send(self._question)
-        if resumed and self._turn is None:
-            # The end of the last turn may have been lost with the connection.
-            self.desktop.send(TurnFinished(outcome=TurnOutcome.CANCELLED))
+        if resumed and self._turn is None and self._last_outcome is not None:
+            # The end of the last turn may have been lost with the connection. The client knows if it was.
+            self.desktop.send(TurnFinished(outcome=self._last_outcome))
 
     def detach(self) -> None:
         self.desktop.detach()
@@ -97,8 +99,11 @@ class Session:
                 self.desktop.received_result(message)
             case TurnCancel():
                 self._agent.drop_requests()
-                if self._turn is not None:
-                    self._turn.cancel()
+                # Never cancel `_turn` itself: if it has not started yet, its cleanup would not run.
+                if self._attempt is not None:
+                    self._attempt.cancel()
+                elif self._turn is None:
+                    self.desktop.send(TurnFinished(outcome=TurnOutcome.CANCELLED))
             case SafetyDecision(check_id=check_id, approved=approved):
                 current = self._question is not None and self._question.check_id == check_id
                 if current and self._answer is not None and not self._answer.done():
@@ -125,16 +130,16 @@ class Session:
 
     async def _work(self) -> None:
         self.desktop.send(TurnStarted())
-        outcome = TurnOutcome.FAILED
+        # Stays if Stop comes before the first attempt.
+        outcome = TurnOutcome.CANCELLED
         while self._agent.has_requests and not self._closing:
             try:
-                outcome = await self._agent.run_turn()
+                self._attempt = asyncio.create_task(self._agent.run_turn())
+                outcome = await self._attempt
             except asyncio.CancelledError:
                 if self._closing:
                     raise
-                task = asyncio.current_task()
-                assert task is not None
-                task.uncancel()
+                self._agent.note_stopped()
                 outcome = TurnOutcome.CANCELLED
             except (ModelError, DesktopError) as error:
                 log.warning("session %s: %s", self.id, error)
@@ -144,8 +149,11 @@ class Session:
                 log.exception("session %s: the turn failed", self.id)
                 self._fail(ErrorCode.INTERNAL, "something went wrong on the server")
                 outcome = TurnOutcome.FAILED
+            finally:
+                self._attempt = None
         # No await between the last check for requests and this, or one could be left waiting.
         self._turn = None
+        self._last_outcome = outcome
         self.desktop.send(TurnFinished(outcome=outcome))
         await self._record(EventKind.OUTCOME, outcome)
 

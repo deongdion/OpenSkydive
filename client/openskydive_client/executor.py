@@ -106,15 +106,15 @@ class CommandExecutor:
         self._interrupt_reason = ReasonCode.USER_INPUT
         self._current: Command | None = None
         self._failed_batch: str | None = None
-        self._revision = 0
+        self._revision: int | None = None
         self._held_button: MouseButton | None = None
         self._held_keys: list[int] = []
         self._worker = asyncio.create_task(self._run(), name="commands")
 
     # Input from the connection
 
-    def set_revision(self, revision: int) -> None:
-        """A new request makes every command issued for an earlier one stale."""
+    def set_revision(self, revision: int | None) -> None:
+        """Only commands issued for this request are accepted; None refuses all of them."""
         self._revision = revision
 
     def begin(self, message: CommandBegin) -> None:
@@ -211,7 +211,7 @@ class CommandExecutor:
         if begin.batch_id == self._failed_batch:
             raise _skip(ReasonCode.BATCH_ABORTED, "an earlier command in this batch did not succeed")
         if begin.revision != self._revision:
-            raise _skip(ReasonCode.STALE_CONTEXT, "the user sent a new request")
+            raise _skip(ReasonCode.STALE_CONTEXT, "the user stopped the task or sent a new request")
         frame = self._ledger.find(begin.seen_frame)
         if frame is None:
             raise _skip(ReasonCode.STALE_CONTEXT, "the display changed; look at a new screenshot")
