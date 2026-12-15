@@ -1,0 +1,59 @@
+from __future__ import annotations
+
+import pytest
+
+from openskydive_client.activity import UserAction, UserActivity
+from openskydive_client.capture import CaptureError, open_screen
+from openskydive_client.config import parse_settings
+from openskydive_protocol.commands import Click, Inspect, Move, Point, PressKey, Wait
+
+AT = Point(x=1, y=1)
+
+
+def test_what_counts_as_a_conflict() -> None:
+    activity = UserActivity()
+    activity.record(UserAction.POINTER_MOVE)
+    assert activity.conflicts(Click(at=AT), holding=False, since_us=0)
+    assert not activity.conflicts(Move(to=AT), holding=False, since_us=0)
+    assert activity.conflicts(Move(to=AT), holding=True, since_us=0)
+    assert not activity.conflicts(PressKey(chord="a"), holding=False, since_us=0)
+    activity.record(UserAction.KEY)
+    assert activity.conflicts(PressKey(chord="a"), holding=False, since_us=0)
+    assert not activity.conflicts(Wait(duration_ms=1), holding=False, since_us=0)
+    assert not activity.conflicts(Inspect(top_left=AT, bottom_right=AT), holding=False, since_us=0)
+
+
+def test_a_held_button_blocks_and_one_release_is_enough() -> None:
+    activity = UserActivity()
+    far_future = 2**62
+    activity.record(UserAction.POINTER_BUTTON)
+    activity.record(UserAction.POINTER_BUTTON)
+    assert activity.conflicts(PressKey(chord="a"), holding=False, since_us=far_future)
+    activity.record(UserAction.POINTER_RELEASE)
+    assert not activity.conflicts(PressKey(chord="a"), holding=False, since_us=far_future)
+
+
+def test_settings_refuse_to_expose_the_screen(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENSKYDIVE_TOKEN", "secret")
+    assert parse_settings([]).connection.url == "http://127.0.0.1:8765/v1/session"
+    assert parse_settings(["--server", "https://example.com/"]).connection.url.startswith("https://")
+    for arguments in (["--server", "http://example.com"], ["--server", "ftp://x"], ["--fps", "0"]):
+        with pytest.raises(SystemExit):
+            parse_settings(arguments)
+    assert parse_settings(["--server", "http://10.0.0.2:8765", "--allow-insecure"])
+    monkeypatch.delenv("OPENSKYDIVE_TOKEN")
+    with pytest.raises(SystemExit):
+        parse_settings([])
+
+
+def test_real_screen_is_captured_at_full_size() -> None:
+    try:
+        source = open_screen(fps=15, display=0)
+    except CaptureError as error:
+        pytest.skip(str(error))
+    try:
+        first, second = source.grab(), source.grab()
+        assert (first.image.width, first.image.height) == (source.region.width, source.region.height)
+        assert second.captured_at_us > first.captured_at_us
+    finally:
+        source.close()

@@ -1,0 +1,47 @@
+[project]
+name = "openskydive"
+version = "0.1.0"
+description = "Computer-use client and server: live screen streaming in, guarded mouse and keyboard commands out."
+requires-python = ">=3.11"
+dependencies = ["openskydive-protocol", "openskydive-client", "openskydive-server"]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["shared", "client", "server"]
+
+[tool.uv.sources]
+openskydive-protocol = { workspace = true }
+openskydive-client = { workspace = true }
+openskydive-server = { workspace = true }
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=1", "ruff>=0.8", "mypy>=1.13"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["shared/tests", "client/tests", "server/tests", "tests"]
+addopts = "--import-mode=importlib"
+pythonpath = ["tests"]
+markers = ["desktop: injects real mouse and keyboard input; only runs when OPENSKYDIVE_DESKTOP_TESTS=1"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint.isort]
+known-first-party = ["openskydive_protocol", "openskydive_client", "openskydive_server"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+packages = ["openskydive_protocol", "openskydive_client", "openskydive_server"]
+
+[[tool.mypy.overrides]]
+module = ["Quartz", "AppKit"]
+ignore_missing_imports = true

@@ -1,0 +1,137 @@
+"""What the agent needs from a model, free of any provider's types."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Protocol
+
+from openskydive_protocol.commands import Command, Point
+from openskydive_protocol.geometry import ImageLimits
+from openskydive_protocol.messages import ErrorCode
+
+
+@dataclass(frozen=True, slots=True)
+class Step:
+    """One desktop command, with the characters to type if it is a `TypeText`."""
+
+    command: Command
+    text: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class TakeScreenshot:
+    call_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class ZoomIn:
+    call_id: str
+    top_left: Point
+    bottom_right: Point
+
+
+@dataclass(frozen=True, slots=True)
+class Perform:
+    call_id: str
+    step: Step
+
+
+@dataclass(frozen=True, slots=True)
+class InvalidAction:
+    """The model asked for something that cannot be expressed as a command."""
+
+    call_id: str
+    problem: str
+
+
+Action = TakeScreenshot | ZoomIn | Perform | InvalidAction
+
+
+@dataclass(frozen=True, slots=True)
+class Screenshot:
+    """`sequence` names the video frame the picture came from."""
+
+    sequence: int
+    png: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class ActionResult:
+    call_id: str
+    text: str = ""
+    png: bytes | None = None
+    failed: bool = False
+
+
+class StopKind(StrEnum):
+    ACTIONS = "actions"
+    FINISHED = "finished"
+    REFUSED = "refused"
+    TRUNCATED = "truncated"
+
+
+@dataclass(frozen=True, slots=True)
+class Usage:
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class Reply:
+    stop: StopKind
+    text: str
+    actions: tuple[Action, ...]
+    usage: Usage
+
+
+class ModelError(RuntimeError):
+    def __init__(self, code: ErrorCode, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+OnProgress = Callable[[str], None]
+
+
+class Conversation(Protocol):
+    """One growing history. Earlier entries are never edited."""
+
+    def add_request(self, text: str) -> None: ...
+
+    def add_results(self, results: list[ActionResult]) -> None:
+        """Exactly one result for every action of the last reply."""
+        ...
+
+    async def respond(self, on_progress: OnProgress) -> Reply:
+        """Ask for the next reply. If this is cancelled or fails, the history stays as it was."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class SafetyQuestion:
+    requests: tuple[str, ...]
+    """Everything the person asked for or approved in this conversation, oldest first."""
+    steps: tuple[Step, ...]
+    screenshot: Screenshot
+
+
+@dataclass(frozen=True, slots=True)
+class Verdict:
+    allowed: bool
+    action: str
+    explanation: str
+
+
+class Guardian(Protocol):
+    async def judge(self, question: SafetyQuestion) -> Verdict: ...
+
+
+class Model(Protocol):
+    @property
+    def image_limits(self) -> ImageLimits: ...
+
+    def new_conversation(self) -> Conversation: ...

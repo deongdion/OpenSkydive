@@ -1,0 +1,115 @@
+"""Entry point of the server."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import contextlib
+import logging
+import os
+import secrets
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+import anthropic
+from aiohttp import web
+
+from .app import Service, ServiceSettings
+from .model.claude import ClaudeGuardian, ClaudeModel, ClaudeSettings, Effort, has_credentials
+from .store import Store
+
+TOKEN_VARIABLE = "OPENSKYDIVE_TOKEN"
+_PURGE_SECONDS = 60 * 60
+
+log = logging.getLogger("openskydive_server")
+
+
+@dataclass(frozen=True, slots=True)
+class Settings:
+    host: str
+    port: int
+    database: Path
+    retention_days: float
+    operator: ClaudeSettings
+    guardian: ClaudeSettings | None
+    service: ServiceSettings
+    token_is_new: bool
+
+
+def parse_settings(arguments: list[str] | None = None) -> Settings:
+    parser = argparse.ArgumentParser(prog="openskydive-server", description="Runs the model for clients.")
+    parser.add_argument("--host", default="127.0.0.1", help="put a TLS proxy in front of anything else")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--data", type=Path, default=Path.home() / ".openskydive", help="record directory")
+    parser.add_argument("--retention-days", type=float, default=30, help="delete older records")
+    parser.add_argument("--model", default="claude-opus-5-5")
+    parser.add_argument("--effort", type=Effort, choices=list(Effort), default=Effort.MEDIUM)
+    parser.add_argument("--guardian-model", help="model of the safety check (default: the same as --model)")
+    parser.add_argument("--no-guardian", action="store_true", help="run steps without a safety check")
+    parser.add_argument("--step-limit", type=int, default=200, help="model replies per turn")
+    parser.add_argument("--max-sessions", type=int, default=8)
+    options = parser.parse_args(arguments)
+
+    token = os.environ.get(TOKEN_VARIABLE)
+    guardian_model = options.guardian_model or options.model
+    return Settings(
+        host=options.host,
+        port=options.port,
+        database=options.data / "record.sqlite3",
+        retention_days=options.retention_days,
+        operator=ClaudeSettings(options.model, options.effort, max_tokens=64_000),
+        guardian=None
+        if options.no_guardian
+        else ClaudeSettings(guardian_model, Effort.LOW, max_tokens=16_000),
+        service=ServiceSettings(
+            token=token or secrets.token_urlsafe(32),
+            max_sessions=options.max_sessions,
+            reconnect_seconds=120,
+            frame_seconds=10,
+            start_seconds=10,
+            heartbeat=10,
+            step_limit=options.step_limit,
+        ),
+        token_is_new=token is None,
+    )
+
+
+async def _purge_regularly(store: Store, days: float) -> None:
+    while True:
+        if removed := await store.purge(days):
+            log.info("deleted %d sessions older than %g days", removed, days)
+        await asyncio.sleep(_PURGE_SECONDS)
+
+
+async def serve(settings: Settings) -> None:
+    client = anthropic.AsyncAnthropic()
+    if not has_credentials(client):
+        sys.exit("No Claude credentials found. Run `ant auth login`, or set ANTHROPIC_API_KEY.")
+    store = Store(settings.database)
+    guardian = ClaudeGuardian(client, settings.guardian) if settings.guardian else None
+    service = Service(settings.service, ClaudeModel(client, settings.operator), guardian, store)
+    runner = web.AppRunner(service.application())
+    await runner.setup()
+    purge = asyncio.create_task(_purge_regularly(store, settings.retention_days))
+    try:
+        await web.TCPSite(runner, settings.host, settings.port).start()
+        log.info("listening on http://%s:%d", settings.host, settings.port)
+        if settings.token_is_new:
+            print(f"{TOKEN_VARIABLE}={settings.service.token}", file=sys.stderr, flush=True)
+        await asyncio.Event().wait()
+    finally:
+        purge.cancel()
+        await asyncio.gather(purge, return_exceptions=True)
+        await runner.cleanup()
+        store.close()
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    with contextlib.suppress(KeyboardInterrupt):
+        asyncio.run(serve(parse_settings()))
+
+
+if __name__ == "__main__":
+    main()

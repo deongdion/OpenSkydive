@@ -1,0 +1,276 @@
+"""A whole system with the hardware and the model replaced: everything between them is real."""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import av
+import numpy as np
+import pytest
+from aiohttp import web
+
+from openskydive_client.activity import UserAction, UserActivity
+from openskydive_client.capture import CapturedImage
+from openskydive_client.clock import now_us
+from openskydive_client.executor import InputSettings
+from openskydive_client.session import ClientSession, ConnectionSettings, ConnectionState
+from openskydive_client.video import VideoSettings
+from openskydive_protocol.commands import MouseButton
+from openskydive_protocol.geometry import ImageLimits, Rect
+from openskydive_protocol.keys import KeyChord
+from openskydive_protocol.messages import TurnOutcome
+from openskydive_server.app import Service, ServiceSettings
+from openskydive_server.model.base import (
+    Action,
+    ActionResult,
+    Guardian,
+    OnProgress,
+    Reply,
+    SafetyQuestion,
+    StopKind,
+    Usage,
+    Verdict,
+)
+from openskydive_server.store import Store
+
+TOKEN = "test-token"
+REGION = Rect(100, 50, 640, 360)
+
+
+class FakeScreen:
+    """A plain picture whose colour the test can change."""
+
+    def __init__(self) -> None:
+        self.region = REGION
+        self.color = (200, 60, 30)
+
+    def grab(self) -> CapturedImage:
+        time.sleep(0.01)
+        started = now_us()
+        pixels = np.empty((self.region.height, self.region.width, 4), np.uint8)
+        red, green, blue = self.color
+        pixels[:] = (blue, green, red, 255)
+        return CapturedImage(av.VideoFrame.from_ndarray(pixels, "bgra"), started)
+
+    def close(self) -> None:
+        pass
+
+
+@dataclass
+class FakeInput:
+    position: tuple[int, int] = (0, 0)
+    events: list[tuple[object, ...]] = field(default_factory=list)
+    typed: str = ""
+    own_focus: bool = False
+    own_area: Rect | None = None
+    on_event: Callable[[tuple[object, ...]], None] = lambda event: None
+
+    def _log(self, *event: object) -> None:
+        self.events.append(event)
+        self.on_event(event)
+
+    def cursor(self) -> tuple[int, int]:
+        return self.position
+
+    def move(self, x: int, y: int, held: MouseButton | None) -> None:
+        self.position = (x, y)
+        self.on_event(("move", x, y))
+
+    def button(self, button: MouseButton, down: bool, click_count: int) -> None:
+        self._log("down" if down else "up", button, click_count, self.position)
+
+    def scroll(self, down: int, right: int) -> None:
+        self._log("scroll", down, right)
+
+    def resolve(self, chord: KeyChord) -> tuple[int, ...]:
+        return tuple(range(len(chord.modifiers) + (chord.key is not None)))
+
+    def key(self, code: int, down: bool) -> None:
+        self._log("key", code, down)
+
+    def type_text(self, text: str) -> None:
+        self.typed += text
+        self.on_event(("text", text))
+
+    def owns_point(self, x: int, y: int) -> bool:
+        return self.own_area is not None and self.own_area.contains(x, y)
+
+    def owns_focus(self) -> bool:
+        return self.own_focus
+
+
+@dataclass(frozen=True)
+class Desktop:
+    open_source: Callable[[], Any]
+    backend: Any
+
+
+Script = Callable[[list[ActionResult]], Reply]
+
+
+def acts(*actions: Action) -> Reply:
+    return Reply(StopKind.ACTIONS, "", actions, Usage())
+
+
+def says(text: str) -> Reply:
+    return Reply(StopKind.FINISHED, text, (), Usage())
+
+
+@dataclass
+class ScriptedModel:
+    """Each step is a reply, or a function from the last results to a reply."""
+
+    script: list[Reply | Script] = field(default_factory=list)
+    requests: list[str] = field(default_factory=list)
+    results: list[list[ActionResult]] = field(default_factory=list)
+    image_limits: ImageLimits = field(
+        default_factory=lambda: ImageLimits(max_edge=2576, max_tokens=4784, patch=28)
+    )
+    gate: asyncio.Event | None = None
+
+    def new_conversation(self) -> ScriptedModel:
+        return self
+
+    def add_request(self, text: str) -> None:
+        self.requests.append(text)
+
+    def add_results(self, results: list[ActionResult]) -> None:
+        self.results.append(results)
+
+    async def respond(self, on_progress: OnProgress) -> Reply:
+        if self.gate is not None:
+            await self.gate.wait()
+        step = self.script.pop(0)
+        return step(self.results[-1] if self.results else []) if callable(step) else step
+
+
+@dataclass
+class ScriptedGuardian:
+    verdicts: list[Verdict]
+    questions: list[SafetyQuestion] = field(default_factory=list)
+
+    async def judge(self, question: SafetyQuestion) -> Verdict:
+        self.questions.append(question)
+        return self.verdicts.pop(0)
+
+
+class RecordingView:
+    def __init__(self) -> None:
+        self.states: list[ConnectionState] = []
+        self.texts: list[tuple[str, bool]] = []
+        self.outcomes: asyncio.Queue[TurnOutcome] = asyncio.Queue()
+        self.approvals: asyncio.Queue[str] = asyncio.Queue()
+        self.failures: list[str] = []
+
+    def state_changed(self, state: ConnectionState) -> None:
+        self.states.append(state)
+
+    def assistant_said(self, text: str, final: bool) -> None:
+        self.texts.append((text, final))
+
+    def approval_needed(self, check_id: str, action: str, explanation: str) -> None:
+        self.approvals.put_nowait(check_id)
+
+    def turn_finished(self, outcome: TurnOutcome) -> None:
+        self.outcomes.put_nowait(outcome)
+
+    def failed(self, message: str) -> None:
+        self.failures.append(message)
+
+
+@dataclass
+class System:
+    model: ScriptedModel
+    screen: Any
+    input: Any
+    activity: UserActivity
+    view: RecordingView
+    client: ClientSession
+    service: Service
+    store: Store
+    url: str
+
+    def user_does(self, action: UserAction) -> None:
+        """As the monitor thread would report it."""
+
+        def report() -> None:
+            self.activity.record(action)
+            self.client.executor.user_acted(action)
+
+        thread = threading.Thread(target=report)
+        thread.start()
+        thread.join()
+
+    async def ask(self, text: str) -> TurnOutcome:
+        self.client.request(text)
+        return await self.outcome()
+
+    async def outcome(self) -> TurnOutcome:
+        return await asyncio.wait_for(self.view.outcomes.get(), 15)
+
+
+StartSystem = Callable[..., "asyncio.Future[System]"]
+
+
+@pytest.fixture
+async def start(tmp_path: Path) -> AsyncIterator[Callable[..., object]]:
+    cleanup: list[Callable[[], object]] = []
+
+    async def build(
+        *script: Reply | Script,
+        guardian: Guardian | None = None,
+        token: str = TOKEN,
+        desktop: Desktop | None = None,
+    ) -> System:
+        model = ScriptedModel(list(script))
+        store = Store(tmp_path / "record.sqlite3")
+        settings = ServiceSettings(
+            token=TOKEN,
+            max_sessions=2,
+            reconnect_seconds=5,
+            frame_seconds=5,
+            start_seconds=2,
+            heartbeat=5,
+            step_limit=20,
+        )
+        service = Service(settings, model, guardian, store)
+        runner = web.AppRunner(service.application(), shutdown_timeout=1)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        port = runner.addresses[0][1]
+        url = f"http://127.0.0.1:{port}/v1/session"
+        chosen = desktop or Desktop(FakeScreen, FakeInput())
+        screen, activity, view = chosen.open_source(), UserActivity(), RecordingView()
+        client = ClientSession(
+            connection=ConnectionSettings(url, token, heartbeat=5, retry_base=0.05, retry_max=0.2),
+            video=VideoSettings(fps=30, qp=23, preset="veryfast", max_unacknowledged=2, reopen_delay=0.05),
+            inputs=InputSettings(
+                pointer_speed=20_000, pointer_interval=0.002, press_seconds=0.002, text_chunk=4
+            ),
+            ledger_capacity=10_000,
+            open_source=lambda: screen,
+            backend=chosen.backend,
+            activity=activity,
+            view=view,
+        )
+        running = asyncio.create_task(client.run())
+
+        async def stop() -> None:
+            running.cancel()
+            await asyncio.gather(running, return_exceptions=True)
+            await runner.cleanup()
+            store.close()
+
+        cleanup.append(stop)
+        return System(model, screen, chosen.backend, activity, view, client, service, store, url)
+
+    yield build
+    for stop in cleanup:
+        await stop()  # type: ignore[misc]

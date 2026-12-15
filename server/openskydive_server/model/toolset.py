@@ -1,0 +1,227 @@
+"""Translates calls of Claude's computer toolset into desktop commands."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Annotated, Any, Final
+
+from pydantic import Field, TypeAdapter, ValidationError
+
+from openskydive_protocol.commands import (
+    ButtonDown,
+    ButtonUp,
+    Click,
+    Coordinate,
+    Drag,
+    HoldKey,
+    MouseButton,
+    Move,
+    Point,
+    PressKey,
+    ReadCursor,
+    Scroll,
+    TypeText,
+    Wait,
+)
+from openskydive_protocol.keys import KeyChord, KeyParseError, Modifier
+
+from .base import Action, InvalidAction, Perform, Step, TakeScreenshot, ZoomIn
+
+TOOLSET_TYPE: Final = "computer_toolset_20260801"
+TOOLSET_NAME = "computer"
+
+
+class Member(StrEnum):
+    SCREENSHOT = "screenshot"
+    ZOOM = "zoom"
+    LEFT_CLICK = "left_click"
+    RIGHT_CLICK = "right_click"
+    MIDDLE_CLICK = "middle_click"
+    DOUBLE_CLICK = "double_click"
+    TRIPLE_CLICK = "triple_click"
+    LEFT_CLICK_DRAG = "left_click_drag"
+    LEFT_MOUSE_DOWN = "left_mouse_down"
+    LEFT_MOUSE_UP = "left_mouse_up"
+    MOUSE_MOVE = "mouse_move"
+    CURSOR_POSITION = "cursor_position"
+    SCROLL = "scroll"
+    KEY = "key"
+    HOLD_KEY = "hold_key"
+    TYPE = "type"
+    WAIT = "wait"
+
+
+class ScrollDirection(StrEnum):
+    UP = "up"
+    DOWN = "down"
+    LEFT = "left"
+    RIGHT = "right"
+
+
+_Pair = tuple[Coordinate, Coordinate]
+_Region = tuple[Coordinate, Coordinate, Coordinate, Coordinate]
+_Seconds = Annotated[float, Field(ge=0, le=100)]
+
+
+# One dataclass per input shape; the field names are the tool's.
+
+
+@dataclass(frozen=True, slots=True)
+class _NoInput:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class _ClickInput:
+    coordinate: _Pair | None = None
+    text: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _DragInput:
+    start_coordinate: _Pair
+    coordinate: _Pair
+    text: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _MoveInput:
+    coordinate: _Pair
+
+
+@dataclass(frozen=True, slots=True)
+class _ScrollInput:
+    scroll_direction: ScrollDirection
+    scroll_amount: Annotated[int, Field(ge=0, le=100)]
+    coordinate: _Pair | None = None
+    text: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _KeyInput:
+    text: str
+    repeat: Annotated[int, Field(ge=1, le=100)] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _HoldInput:
+    text: str
+    duration: _Seconds
+
+
+@dataclass(frozen=True, slots=True)
+class _TypeInput:
+    text: Annotated[str, Field(min_length=1)]
+
+
+@dataclass(frozen=True, slots=True)
+class _WaitInput:
+    duration: _Seconds
+
+
+@dataclass(frozen=True, slots=True)
+class _ZoomInput:
+    region: _Region
+
+
+def _point(pair: _Pair) -> Point:
+    return Point(x=pair[0], y=pair[1])
+
+
+def _at(pair: _Pair | None) -> Point | None:
+    return None if pair is None else _point(pair)
+
+
+def _modifiers(text: str | None) -> tuple[Modifier, ...]:
+    if not text:
+        return ()
+    chord = KeyChord.parse(text)
+    if chord.key is not None:
+        raise KeyParseError(text)
+    return chord.modifiers
+
+
+def _milliseconds(seconds: float) -> int:
+    return round(seconds * 1_000)
+
+
+def _click(button: MouseButton, count: int) -> Callable[[_ClickInput], Step]:
+    def build(value: _ClickInput) -> Step:
+        at, modifiers = _at(value.coordinate), _modifiers(value.text)
+        return Step(Click(button=button, count=count, at=at, modifiers=modifiers))
+
+    return build
+
+
+def _scroll(value: _ScrollInput) -> Step:
+    amount = value.scroll_amount
+    down, right = {
+        ScrollDirection.UP: (-amount, 0),
+        ScrollDirection.DOWN: (amount, 0),
+        ScrollDirection.LEFT: (0, -amount),
+        ScrollDirection.RIGHT: (0, amount),
+    }[value.scroll_direction]
+    at, modifiers = _at(value.coordinate), _modifiers(value.text)
+    return Step(Scroll(down=down, right=right, at=at, modifiers=modifiers))
+
+
+def _drag(value: _DragInput) -> Step:
+    start, end = _point(value.start_coordinate), _point(value.coordinate)
+    return Step(Drag(start=start, end=end, modifiers=_modifiers(value.text)))
+
+
+@dataclass(frozen=True, slots=True)
+class _Translation:
+    inputs: TypeAdapter[Any]
+    build: Callable[[Any], Step]
+
+
+def _translation(shape: Any, build: Callable[[Any], Step]) -> _Translation:
+    return _Translation(TypeAdapter(shape), build)
+
+
+_STEPS: dict[Member, _Translation] = {
+    Member.LEFT_CLICK: _translation(_ClickInput, _click(MouseButton.LEFT, 1)),
+    Member.RIGHT_CLICK: _translation(_ClickInput, _click(MouseButton.RIGHT, 1)),
+    Member.MIDDLE_CLICK: _translation(_ClickInput, _click(MouseButton.MIDDLE, 1)),
+    Member.DOUBLE_CLICK: _translation(_ClickInput, _click(MouseButton.LEFT, 2)),
+    Member.TRIPLE_CLICK: _translation(_ClickInput, _click(MouseButton.LEFT, 3)),
+    Member.LEFT_CLICK_DRAG: _translation(_DragInput, _drag),
+    Member.LEFT_MOUSE_DOWN: _translation(_NoInput, lambda _: Step(ButtonDown())),
+    Member.LEFT_MOUSE_UP: _translation(_NoInput, lambda _: Step(ButtonUp())),
+    Member.MOUSE_MOVE: _translation(_MoveInput, lambda v: Step(Move(to=_point(v.coordinate)))),
+    Member.CURSOR_POSITION: _translation(_NoInput, lambda _: Step(ReadCursor())),
+    Member.SCROLL: _translation(_ScrollInput, _scroll),
+    Member.KEY: _translation(_KeyInput, lambda v: Step(PressKey(chord=v.text, repeat=v.repeat or 1))),
+    Member.HOLD_KEY: _translation(
+        _HoldInput, lambda v: Step(HoldKey(chord=v.text, duration_ms=_milliseconds(v.duration)))
+    ),
+    Member.TYPE: _translation(_TypeInput, lambda v: Step(TypeText(), v.text)),
+    Member.WAIT: _translation(_WaitInput, lambda v: Step(Wait(duration_ms=_milliseconds(v.duration)))),
+}
+_ZOOM: TypeAdapter[_ZoomInput] = TypeAdapter(_ZoomInput)
+
+
+def _problem(error: ValueError) -> str:
+    if isinstance(error, ValidationError):
+        return "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in error.errors())
+    return str(error)
+
+
+def translate(call_id: str, name: str, value: object) -> Action:
+    try:
+        member = Member(name)
+    except ValueError:
+        return InvalidAction(call_id, f"there is no tool named {name!r}")
+    try:
+        if member is Member.SCREENSHOT:
+            return TakeScreenshot(call_id)
+        if member is Member.ZOOM:
+            left, top, right, bottom = _ZOOM.validate_python(value).region
+            return ZoomIn(call_id, Point(x=left, y=top), Point(x=right, y=bottom))
+        translation = _STEPS[member]
+        return Perform(call_id, translation.build(translation.inputs.validate_python(value)))
+    except ValueError as error:
+        return InvalidAction(call_id, _problem(error))
