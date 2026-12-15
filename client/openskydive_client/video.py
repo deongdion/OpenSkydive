@@ -14,6 +14,7 @@ import av
 import numpy as np
 from av.video.codeccontext import VideoCodecContext
 from av.video.frame import PictureType
+from av.video.reformatter import ColorRange, Colorspace
 from PIL import Image
 
 from openskydive_protocol.geometry import ImageLimits, Rect, Size
@@ -156,9 +157,13 @@ class VideoPipeline:
                 source = source or self._open_source()
                 captured = source.grab()
                 self._process(captured, source.region, limits)
-            except (CaptureError, av.FFmpegError) as error:
-                # Expected when the resolution changes or a secure desktop (UAC, lock screen) appears.
-                log.warning("screen capture interrupted: %s", error)
+            except Exception as error:
+                if isinstance(error, (CaptureError, av.FFmpegError)):
+                    # Expected when the resolution changes or a secure desktop (UAC, lock screen) appears.
+                    log.warning("screen capture interrupted: %s", error)
+                else:
+                    # This thread must survive: without it the model is blind until a restart.
+                    log.exception("screen capture failed")
                 self._encoder = None
                 if source is not None:
                     source.close()
@@ -182,7 +187,15 @@ class VideoPipeline:
             self._layout = (region, size)
             self._generation += 1
             keyframe = True
-        picture = captured.image.reformat(size.width, size.height, "yuv420p", interpolation="AREA")
+        # The server converts back with the same standard. Left open, it would depend on the capture method.
+        picture = captured.image.reformat(
+            size.width,
+            size.height,
+            "yuv420p",
+            dst_colorspace=Colorspace.ITU709,
+            dst_color_range=ColorRange.MPEG,
+            interpolation="AREA",
+        )
 
         if keyframe or self._encoder is None:
             self._encoder = _Encoder(size, self._settings)

@@ -118,3 +118,18 @@ async def test_stop_right_after_the_request(start) -> None:
     system.client.stop()
     assert await system.outcome() is TurnOutcome.CANCELLED
     assert await system.ask("again") is TurnOutcome.COMPLETED
+
+
+async def test_an_unexpected_capture_error_does_not_end_the_video(start) -> None:
+    system = await start(LOOK, says("ok"))
+    grab, calls = system.screen.grab, 0
+
+    def failing() -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise AttributeError("a bug")
+        return grab()
+
+    system.screen.grab = failing
+    assert await system.ask("go") is TurnOutcome.COMPLETED

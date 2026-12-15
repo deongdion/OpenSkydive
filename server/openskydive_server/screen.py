@@ -9,6 +9,7 @@ from typing import cast
 
 import av
 from av.video.codeccontext import VideoCodecContext
+from av.video.reformatter import ColorRange, Colorspace
 from PIL import Image
 
 from openskydive_protocol.geometry import ImageLimits, Size
@@ -26,7 +27,11 @@ class _Picture:
 
 def _encode_png(image: av.VideoFrame) -> bytes:
     buffer = io.BytesIO()
-    image.to_image().save(buffer, "PNG", compress_level=1)
+    # The client sends BT.709 with limited range (see the client's video module).
+    picture = image.to_image(
+        src_colorspace=Colorspace.ITU709, src_color_range=ColorRange.MPEG, dst_color_range=ColorRange.JPEG
+    )
+    picture.save(buffer, "PNG", compress_level=1)
     return buffer.getvalue()
 
 

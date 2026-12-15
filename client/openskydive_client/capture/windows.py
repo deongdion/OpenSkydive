@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import gc
 import itertools
 import uuid
 from collections.abc import Iterator
@@ -90,6 +91,8 @@ class DuplicationScreenSource:
         if output is None:
             raise CaptureError("this display cannot be captured with desktop duplication")
         self._region = region
+        # `ddagrab` takes its first picture while it is being set up, not when it is asked for.
+        self._first_picture_at: int | None = now_us()
         try:
             self._graph = av.filter.Graph()
             nodes = [
@@ -110,7 +113,8 @@ class DuplicationScreenSource:
         return self._region
 
     def grab(self) -> CapturedImage:
-        started = now_us()
+        started = self._first_picture_at or now_us()
+        self._first_picture_at = None
         try:
             image = self._sink.pull()
         except av.FFmpegError as error:
@@ -121,3 +125,6 @@ class DuplicationScreenSource:
 
     def close(self) -> None:
         del self._sink, self._graph
+        # Windows allows one duplication per display, and PyAV's graph is a reference cycle: without this it
+        # would keep the display until some later collection, and reopening would fail.
+        gc.collect()

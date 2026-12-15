@@ -44,22 +44,23 @@ class Target:
             self.events.append(json.loads(line))
 
     async def until(self, kind: str, **values: Any) -> dict[str, Any]:
-        async with asyncio.timeout(10):
-            while True:
-                for event in self.events:
-                    if event["kind"] == kind and all(event[k] == v for k, v in values.items()):
-                        return event
-                await asyncio.sleep(0.02)
+        for _ in range(500):
+            for event in self.events:
+                if event["kind"] == kind and all(event[k] == v for k, v in values.items()):
+                    return event
+            await asyncio.sleep(0.02)
+        seen = [event for event in self.events if event["kind"] == kind]
+        raise AssertionError(f"no {kind} with {values}; the last ones were {seen[-3:]}")
 
     def center(self, name: str) -> tuple[int, int]:
         left, top, width, height = next(e for e in self.events if e["kind"] == "ready")[name]
         return left + width // 2, top + height // 2
 
 
-@pytest.fixture
-async def target() -> AsyncIterator[Target]:
+@pytest.fixture(params=["target_window.py"])
+async def target(request: pytest.FixtureRequest) -> AsyncIterator[Target]:
     prepare_process()
-    script = Path(__file__).with_name("target_window.py")
+    script = Path(__file__).with_name(request.param)
     process = await asyncio.create_subprocess_exec(
         sys.executable, str(script), stdout=asyncio.subprocess.PIPE
     )
@@ -103,7 +104,7 @@ def at(x: int, y: int) -> Point:
 async def test_operates_a_real_window(system, target: Target) -> None:
     session, user_actions = system
     pad, text = target.center("pad"), target.center("text")
-    typed = "안녕하세요 Hello, 123 äß"
+    typed = "안녕하세요 Hello, 123"
     session.model.script = [
         LOOK,
         acts(do("click", Click(at=at(*pad))), TakeScreenshot("after")),
@@ -125,7 +126,7 @@ async def test_operates_a_real_window(system, target: Target) -> None:
     assert [r.text for r in rest if r.failed] == []
 
     with Image.open(io.BytesIO(before[0].png)) as image:
-        assert max(abs(a - b) for a, b in zip(image.getpixel(pad), (0x20, 0x40, 0xC0), strict=True)) < 12
+        assert max(abs(a - b) for a, b in zip(image.getpixel(pad), (0x20, 0x40, 0xC0), strict=True)) <= 3
     assert not any(r.failed for r in after)
     press = next(e for e in target.events if e["kind"] == "press")
     left, top, *_ = next(e for e in target.events if e["kind"] == "ready")["pad"]
@@ -140,6 +141,23 @@ async def test_operates_a_real_window(system, target: Target) -> None:
     await target.until("text", value=typed + "\nENDA")
     # Everything above was injected by us, and recognised as such.
     assert user_actions == []
+
+
+@pytest.mark.parametrize("target", ["target_edit.py"], indirect=True)
+async def test_types_every_kind_of_character(system, target: Target) -> None:
+    session, _ = system
+    typed = "한글 ABC äß ñ 漢字 かな 🙂👩‍💻 €“”"
+    session.model.script = [
+        LOOK,
+        acts(
+            do("focus", Click(at=at(*target.center("text")))),
+            do("type", TypeText(), typed),
+            do("key", PressKey(chord="!")),
+        ),
+        says("done"),
+    ]
+    assert await session.ask("go") is TurnOutcome.COMPLETED
+    await target.until("text", value=typed + "!")
 
 
 def foreign_key(vk: int, up: bool = False) -> None:
@@ -168,7 +186,14 @@ async def test_foreign_input_interrupts(system, target: Target) -> None:
 
 async def test_hotkey_stops(system, target: Target) -> None:
     session, _ = system
-    session.model.script = [LOOK, acts(do("hold", HoldKey(chord="f9", duration_ms=20_000))), says("never")]
+    session.model.script = [
+        LOOK,
+        acts(
+            do("focus", Click(at=at(*target.center("text")))),
+            do("hold", HoldKey(chord="f9", duration_ms=20_000)),
+        ),
+        says("never"),
+    ]
     session.client.request("go")
     await asyncio.sleep(3)
     for up in (False, True):

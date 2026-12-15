@@ -12,7 +12,7 @@ MAX_BINARY_BYTES: Final = 32 * 1024 * 1024
 
 class BinaryKind(IntEnum):
     KEYFRAME = 1
-    """H.264 access unit that can be decoded on its own."""
+    """H.264 access unit that can be decoded on its own. Colours are BT.709 with limited range."""
     DELTA_FRAME = 2
     """H.264 access unit that needs the frames before it."""
     UNCHANGED = 3

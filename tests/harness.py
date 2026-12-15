@@ -264,7 +264,7 @@ async def start(tmp_path: Path) -> AsyncIterator[Callable[..., object]]:
                 pointer_speed=20_000, pointer_interval=0.002, press_seconds=0.002, text_chunk=4
             ),
             ledger_capacity=10_000,
-            open_source=lambda: screen,
+            open_source=desktop.open_source if desktop else lambda: screen,
             backend=chosen.backend,
             activity=activity,
             view=view,

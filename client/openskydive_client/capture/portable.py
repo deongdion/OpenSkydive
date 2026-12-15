@@ -1,4 +1,4 @@
-"""Works everywhere `mss` does. Slower than the Windows path (see bench/README.md)."""
+"""Works everywhere `mss` does. Slower than the Windows path (see README.md)."""
 
 from __future__ import annotations
 

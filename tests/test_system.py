@@ -70,6 +70,24 @@ async def test_look_act_and_answer(start) -> None:
     assert system.view.states[-1] is ConnectionState.READY
 
 
+@pytest.mark.parametrize("tag", [1, 2, 5], ids=["bt709", "unlabelled", "bt601"])
+async def test_colours_do_not_depend_on_the_capture_method(start, tag: int) -> None:
+    """Desktop duplication labels its pictures with a colour standard, other methods do not."""
+    system = await start(LOOK, says("ok"))
+    system.screen.color = color = (0x20, 0x40, 0xC0)
+    grab = system.screen.grab
+
+    def labelled() -> object:
+        captured = grab()
+        captured.image.colorspace = tag
+        return captured
+
+    system.screen.grab = labelled
+    await system.ask("go")
+    with Image.open(io.BytesIO(system.model.results[0][0].png)) as image:
+        assert max(abs(a - b) for a, b in zip(image.getpixel((9, 9)), color, strict=True)) <= 3
+
+
 async def test_screenshot_after_an_action_shows_its_effect(start) -> None:
     system = await start(LOOK, acts(do("a", Click(at=Point(x=1, y=1))), TakeScreenshot("b")), says("ok"))
 

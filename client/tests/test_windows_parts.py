@@ -12,6 +12,7 @@ import pytest
 if sys.platform != "win32":
     pytest.skip("Windows only", allow_module_level=True)
 
+from openskydive_client.capture import open_screen
 from openskydive_client.desktop import windows as win
 from openskydive_client.session import ConnectionState
 from openskydive_client.window import MainWindow
@@ -85,3 +86,14 @@ def test_window_shows_and_answers_an_approval() -> None:
         assert "Done." in window._log.get("1.0", "end")
     finally:
         root.destroy()
+
+
+def test_fast_capture_can_be_reopened() -> None:
+    """The client opens the screen again for every request."""
+    kinds = []
+    for _ in range(6):
+        source = open_screen(fps=30, display=0)
+        source.grab()
+        kinds.append(type(source))
+        source.close()
+    assert len(set(kinds)) == 1
