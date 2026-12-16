@@ -44,6 +44,8 @@ class ServiceSettings:
     reconnect_seconds: float
     """How long a session outlives its connection."""
     frame_seconds: float
+    answer_seconds: float
+    """How long a command may take beyond the time it asks for (a wait, a held key)."""
     start_seconds: float
     heartbeat: float
     step_limit: int
@@ -187,6 +189,7 @@ class Service:
             store=self._store,
             reconnect_seconds=self._settings.reconnect_seconds,
             frame_seconds=self._settings.frame_seconds,
+            answer_seconds=self._settings.answer_seconds,
             step_limit=self._settings.step_limit,
         )
         entry = self._entries[session.id] = _Entry(session, socket)

@@ -89,20 +89,32 @@ class Screen:
         self._decoder: VideoCodecContext | None = None
         self._picture: _Picture | None = None
         self._updated = asyncio.Condition()
+        self._decoding = asyncio.Lock()
+        """One decoder may not be used from two threads: when a client resumes, its old connection may
+        still be decoding a frame."""
+        self._generation = 0
 
     def reset(self) -> None:
         """A new connection starts with a new key frame, and its clock may be a different one."""
+        self._generation += 1
         self._decoder = None
         self._picture = None
 
-    async def feed(self, message: FrameMessage) -> bool:
-        """Take in one frame. Returns False when a key frame is needed to go on."""
+    async def feed(self, message: FrameMessage) -> bool | None:
+        """Take in one frame. Returns False when a key frame is needed to go on, None when the frame
+        belonged to a connection that has been replaced while it was decoded."""
+        generation = self._generation
         if message.kind is BinaryKind.UNCHANGED:
             if self._picture is None:
                 return False
             image = self._picture.image
         else:
-            decoded = await asyncio.to_thread(self._decode, message)
+            async with self._decoding:
+                if generation != self._generation:
+                    return None
+                decoded = await asyncio.to_thread(self._decode, message)
+            if generation != self._generation:
+                return None
             if decoded is None:
                 self._decoder = None
                 return False

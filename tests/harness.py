@@ -246,6 +246,7 @@ async def start(tmp_path: Path) -> AsyncIterator[Callable[..., object]]:
             max_sessions=2,
             reconnect_seconds=5,
             frame_seconds=5,
+            answer_seconds=5,
             start_seconds=2,
             heartbeat=5,
             step_limit=20,

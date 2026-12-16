@@ -90,6 +90,7 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
             max_sessions=options.max_sessions,
             reconnect_seconds=120,
             frame_seconds=10,
+            answer_seconds=30,
             start_seconds=10,
             heartbeat=10,
             step_limit=options.step_limit,

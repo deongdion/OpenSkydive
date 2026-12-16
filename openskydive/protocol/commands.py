@@ -222,3 +222,5 @@ class ReasonCode(StrEnum):
     OUT_OF_BOUNDS = "out_of_bounds"
     EXECUTION_FAILED = "execution_failed"
     CONNECTION_LOST = "connection_lost"
+    NO_ANSWER = "no_answer"
+    """Set by the server when the client did not report a result in time."""

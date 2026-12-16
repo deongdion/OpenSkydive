@@ -49,6 +49,7 @@ class Session:
         store: Store,
         reconnect_seconds: float,
         frame_seconds: float,
+        answer_seconds: float,
         step_limit: int,
     ) -> None:
         self.id = uuid.uuid4().hex
@@ -56,7 +57,7 @@ class Session:
         self.label = hashlib.sha256(self.id.encode()).hexdigest()[:12]
         """For logs, which may be read by others."""
         self.platform = platform
-        self.desktop = RemoteDesktop(model.image_limits, reconnect_seconds, frame_seconds)
+        self.desktop = RemoteDesktop(model.image_limits, reconnect_seconds, frame_seconds, answer_seconds)
         self._store = store
         hooks = AgentHooks(say=self._say, ask_user=self._ask_user, record=self._record)
         self._agent = Agent(model, guardian, self.desktop, hooks, step_limit)
