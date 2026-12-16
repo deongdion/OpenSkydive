@@ -21,14 +21,14 @@ uv sync
 
 # 서버
 ant auth login                 # 또는 $env:ANTHROPIC_API_KEY = "..."
-uv run openskydive-server      # OPENSKYDIVE_TOKEN=... 을 출력합니다
+uv run openskydive server      # OPENSKYDIVE_TOKEN=... 을 출력합니다
 
 # 클라이언트 (다른 터미널)
 $env:OPENSKYDIVE_TOKEN = "서버가 출력한 값"
 uv run openskydive
 ```
 
-- Anthropic 형식을 흉내 내는 다른 서비스의 모델: `ANTHROPIC_BASE_URL`과 `ANTHROPIC_API_KEY`를 설정하고 `uv run openskydive-server --api compatible --model <모델>`. 이미지를 볼 수 있는 모델이어야 합니다.
+- Anthropic 형식을 흉내 내는 다른 서비스의 모델: `ANTHROPIC_BASE_URL`과 `ANTHROPIC_API_KEY`를 설정하고 `uv run openskydive server --api compatible --model <모델>`. 이미지를 볼 수 있는 모델이어야 합니다.
 - 창 없이 한 번만 실행: `uv run openskydive --request "메모장에 안녕이라고 써줘"`. 승인을 물을 창이 없으므로, 안전 검사가 막은 행동은 거절됩니다.
 - 즉시 멈추기: Windows `Ctrl+Alt+Backspace`, macOS `Control+Option+Delete`
 - 서버에 `OPENSKYDIVE_TOKEN`을 미리 설정하면 그 값을 씁니다. 나머지 설정은 `--help`에 있습니다.

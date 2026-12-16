@@ -1,4 +1,4 @@
-"""Entry point: the window by default, or a single request with `--request`."""
+"""Entry point: the window by default, a single request with `--request`, or `openskydive server`."""
 
 from __future__ import annotations
 
@@ -129,7 +129,24 @@ def _run_window(settings: Settings) -> None:
         monitor.close()
 
 
+SERVER_COMMAND = "server"
+
+
+def _run_server(arguments: list[str]) -> None:
+    """One command for both sides. The server is a separate package, so it may not be installed."""
+    try:
+        from openskydive.server.__main__ import main as serve
+    except ModuleNotFoundError as error:
+        if error.name is None or not error.name.startswith("openskydive.server"):
+            raise
+        sys.exit("The server is not installed here. Install the openskydive-server package.")
+    serve(arguments)
+
+
 def main() -> None:
+    if sys.argv[1:2] == [SERVER_COMMAND]:
+        _run_server(sys.argv[2:])
+        return
     settings = parse_settings()
     logging.basicConfig(
         level=logging.DEBUG if settings.verbose else logging.WARNING,

@@ -57,3 +57,14 @@ def test_real_screen_is_captured_at_full_size() -> None:
         assert second.captured_at_us > first.captured_at_us
     finally:
         source.close()
+
+
+def test_server_subcommand_reaches_the_server(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from openskydive.client import __main__ as entry
+
+    monkeypatch.setattr("sys.argv", ["openskydive", "server", "--help"])
+    with pytest.raises(SystemExit):
+        entry.main()
+    assert "usage: openskydive server" in capsys.readouterr().out

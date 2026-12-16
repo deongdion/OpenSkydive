@@ -46,7 +46,7 @@ class Settings:
 
 
 def parse_settings(arguments: list[str] | None = None) -> Settings:
-    parser = argparse.ArgumentParser(prog="openskydive-server", description="Runs the model for clients.")
+    parser = argparse.ArgumentParser(prog="openskydive server", description="Runs the model for clients.")
     parser.add_argument("--host", default="127.0.0.1", help="put a TLS proxy in front of anything else")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--data", type=Path, default=Path.home() / ".openskydive", help="record directory")
@@ -130,10 +130,10 @@ async def serve(settings: Settings) -> None:
         store.close()
 
 
-def main() -> None:
+def main(arguments: list[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     with contextlib.suppress(KeyboardInterrupt):
-        asyncio.run(serve(parse_settings()))
+        asyncio.run(serve(parse_settings(arguments)))
 
 
 if __name__ == "__main__":

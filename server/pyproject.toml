@@ -4,9 +4,6 @@ version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = ["openskydive-protocol", "aiohttp>=3.11", "anthropic>=2.5", "av>=15", "pillow>=11"]
 
-[project.scripts]
-openskydive-server = "openskydive.server.__main__:main"
-
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
