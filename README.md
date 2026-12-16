@@ -1,143 +1,143 @@
 # OpenSkydive
 
-모델이 내 컴퓨터 화면을 보고 마우스와 키보드를 대신 조작하게 하는 클라이언트와 서버입니다. Python으로 작성했고 Windows와 macOS를 대상으로 합니다.
+A client and server that let a model see your computer's screen and use its mouse and keyboard for you. Written in Python, for Windows and macOS.
 
-OpenAI Skydive의 구조(화면 실시간 전송, 프레임에 묶인 명령, 사용자 우선, 행동 전 안전 검사)를 참고해 새로 작성했습니다. OpenAI의 코드, 프롬프트, 이미지는 들어 있지 않고, Skydive 서버와 호환되지도 않습니다.
+It is a new implementation of the design of OpenAI's Skydive: a live screen stream, commands tied to the frame the model saw, the user always taking precedence, and a safety check before actions. It contains no OpenAI code, prompts or images, and it does not work with Skydive's servers.
 
-| 폴더 | 내용 |
+| Folder | Contents |
 |---|---|
-| `openskydive/client/` | 화면 캡처, H.264 전송, 마우스·키보드 실행, 사용자 개입 감지, 창 |
-| `openskydive/server/` | 세션, 화면 디코딩, 모델 호출, 안전 검사, 기록 |
-| `openskydive/protocol/` | 두 쪽이 함께 쓰는 메시지 정의 (검증되는 dataclass와 enum) |
-| `tests/` | 부분별 시험(`client/`, `server/`, `protocol/`)과 둘을 함께 띄우는 시험. `tests/apps/`는 실제 입력 시험에 쓰는 창 |
-| `bench/` | 아래 측정값을 낸 스크립트 |
+| `openskydive/client/` | Screen capture, H.264 streaming, mouse and keyboard input, detecting the user's own input, the window |
+| `openskydive/server/` | Sessions, video decoding, model calls, the safety check, the record |
+| `openskydive/protocol/` | The messages both sides exchange (validated dataclasses and enums) |
+| `tests/` | Tests of each part (`client/`, `server/`, `protocol/`) and of both running together. `tests/apps/` holds the windows the real-input tests use |
+| `tests/bench/` | The measurements below. They take minutes, and `tasks.py` calls a paid model, so `pytest` does not run them |
 
-## 실행
+## Running
 
-[uv](https://docs.astral.sh/uv/)와 Claude API 자격 증명이 필요합니다. 모델 호출은 유료입니다.
+You need [uv](https://docs.astral.sh/uv/) and Claude API credentials. Model calls are billed.
 
 ```powershell
 uv sync
 
-# 서버
-ant auth login                 # 또는 $env:ANTHROPIC_API_KEY = "..."
-uv run openskydive server      # OPENSKYDIVE_TOKEN=... 을 출력합니다
+# Server
+ant auth login                 # or $env:ANTHROPIC_API_KEY = "..."
+uv run openskydive server      # prints OPENSKYDIVE_TOKEN=...
 
-# 클라이언트 (다른 터미널)
-$env:OPENSKYDIVE_TOKEN = "서버가 출력한 값"
+# Client (another terminal)
+$env:OPENSKYDIVE_TOKEN = "the value the server printed"
 uv run openskydive client
 ```
 
-- Anthropic 형식을 흉내 내는 다른 서비스의 모델: `ANTHROPIC_BASE_URL`과 `ANTHROPIC_API_KEY`를 설정하고 `uv run openskydive server --api compatible --model <모델>`. 이미지를 볼 수 있는 모델이어야 합니다.
-- 창 없이 한 번만 실행: `uv run openskydive client --request "메모장에 안녕이라고 써줘"`. 승인을 물을 창이 없으므로, 안전 검사가 막은 행동은 거절됩니다.
-- 메시지 형식: `uv run openskydive protocol`이 클라이언트와 서버가 주고받는 메시지의 JSON 스키마를 출력합니다.
-- 즉시 멈추기: Windows `Ctrl+Alt+Backspace`, macOS `Control+Option+Delete`
-- 서버에 `OPENSKYDIVE_TOKEN`을 미리 설정하면 그 값을 씁니다. 나머지 설정은 `--help`에 있습니다.
-- macOS는 손쉬운 사용, 입력 모니터링, 화면 기록 권한이 필요합니다.
+- Models of other services with an Anthropic-style API: set `ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY`, then run `uv run openskydive server --api compatible --model <model>`. The model must accept images.
+- A single request without the window: `uv run openskydive client --request "Write hello in Notepad"`. With no window to ask for approval, actions the safety check blocks are declined.
+- Message format: `uv run openskydive protocol` prints the JSON Schema of the messages the client and server exchange.
+- Stop at once: `Ctrl+Alt+Backspace` on Windows, `Control+Option+Delete` on macOS.
+- If `OPENSKYDIVE_TOKEN` is already set for the server, it uses that value. The other settings are in `--help`.
+- On macOS, grant Accessibility, Input Monitoring and Screen Recording.
 
-## 동작 방식
+## How it works
 
 ```
-클라이언트                                     서버
-화면 캡처 → H.264 ── WebSocket(바이너리) ──→ 디코딩 → 최신 프레임
-                                               ↓ 모델이 요청할 때만 PNG
-마우스·키보드 ←─── WebSocket(JSON) ──────── 명령 ← 안전 검사 ← Claude
-      └── 결과(성공·중단·무효와 이유) ───────→ 모델에 전달
+Client                                          Server
+screen capture → H.264 ── WebSocket (binary) ─→ decode → newest frame
+                                                  ↓ PNG only when the model asks
+mouse, keyboard ←── WebSocket (JSON) ────────── command ← safety check ← Claude
+      └── result (succeeded, interrupted, stale, with the reason) ──→ back to the model
 ```
 
-1. 요청을 보내면 화면 전송을 시작하고, 작업이 끝나면 멈춥니다.
-2. 모델의 명령에는 모델이 본 프레임 번호가 붙습니다. 그 뒤에 사용자가 입력했거나 화면 구성이 바뀌었으면 클라이언트가 실행하지 않고 이유를 돌려줍니다.
-3. 명령 하나가 실패하면 같은 묶음의 나머지는 실행하지 않습니다.
-4. 대화가 길어지면(입력 15만 토큰) API가 앞부분을 요약으로 바꿉니다. 이렇게 하지 않으면 2560×1440 스크린샷 76장에서 요청 크기 한도(128MB)를 넘습니다. 실제 API에서의 요약은 미확인입니다. `--api compatible`에서는 요약 대신 오래된 스크린샷을 지웁니다.
-5. 연결이 끊기면 누르던 키와 버튼을 놓습니다. 2분 안에 다시 연결되면 작업을 이어 갑니다.
+1. The screen is streamed from the moment you send a request until the task ends.
+2. Every command carries the number of the frame the model saw. If you used the mouse or keyboard after that, or the screen layout changed, the client does not run it and reports why.
+3. When one command fails, the rest of its batch is not run.
+4. When the conversation grows long (150,000 input tokens), the API replaces the earlier part with a summary. Without it, 76 screenshots of 2560×1440 exceed the request size limit (128 MB). Summarising on the real API is unverified. With `--api compatible`, old screenshots are removed instead.
+5. If the connection drops, held keys and buttons are released. If it comes back within 2 minutes, the task continues.
 
-### 사용자 우선
+### The user comes first
 
-사용자가 마우스나 키보드를 쓰면 충돌하는 명령은 바로 멈춥니다. 모델이 글자를 입력하는 동안 마우스를 움직이는 것처럼 겹치지 않는 조작은 멈추지 않습니다. 승인 버튼을 누르느라 마우스를 움직이면 승인한 클릭도 한 번 무효가 됩니다. 이때 모델이 화면을 다시 보고 시도하며, 승인 사실은 다음 안전 검사에 전달됩니다.
+When you use the mouse or keyboard, a conflicting command stops at once. Input that does not conflict, such as moving the mouse while the model types, does not stop it. Moving the mouse to press the approval button also makes the approved click stale once. The model then looks at the screen again and retries, and the approval is passed on to the next safety check.
 
-## 보안
+## Security
 
-- 화면 상태를 바꿀 수 있는 명령은 별도의 모델 호출이 먼저 검사합니다. 막히거나 검사가 실패하면 사용자에게 묻습니다. `--no-guardian`으로 끌 수 있습니다. 검사에는 직전 동작이 반영된 화면에 누를 위치를 표시해 보냅니다. 모델의 판단이므로 완전한 방어는 아닙니다.
-- 모델은 OpenSkydive 창을 조작할 수 없습니다. 스스로 승인하지 못하게 하기 위해서입니다.
-- 서버는 기본으로 이 컴퓨터(127.0.0.1)에서만 접속을 받고 토큰을 확인합니다. 웹페이지가 보낸 접속은 거절합니다.
-- 다른 컴퓨터에서 접속하려면 서버 앞에 TLS 프록시를 두세요. 클라이언트는 원격 `http` 주소를 거절하며, `--allow-insecure`로만 풀 수 있습니다.
-- 모델이 요청한 스크린샷과 확대 이미지는 모델 API로 전송됩니다. 기본은 Anthropic이고, `ANTHROPIC_BASE_URL`을 바꾸면 그 서비스로 갑니다.
-- 서버는 요청, 답변, 명령, **모델이 입력한 글자를 평문으로** `~/.openskydive/record.sqlite3`에 30일간 저장합니다. 화면은 저장하지 않습니다.
+- Commands that can change something on the screen are first checked by a separate model call. If it blocks them, or the check fails, you are asked. `--no-guardian` turns it off. The check gets the screen as it is after the last action, with the positions the commands would use marked on it. It is a model's judgement, so it is not a complete defence.
+- The model cannot operate the OpenSkydive window, so it cannot approve its own actions.
+- By default the server accepts connections only from this computer (127.0.0.1) and checks a token. Connections opened by web pages are refused.
+- To connect from another computer, put a TLS proxy in front of the server. The client refuses remote `http` addresses unless given `--allow-insecure`.
+- Screenshots and zoomed images the model asks for are sent to the model's API: Anthropic by default, or the service at `ANTHROPIC_BASE_URL`.
+- The server keeps requests, replies, commands and **the text the model typed, unencrypted,** in `~/.openskydive/record.sqlite3` for 30 days. It does not keep the screen.
 
-## 측정
+## Measurements
 
-Ryzen 5 5600G, Windows 11, 2560×1440 60Hz, Python 3.13, 서버와 클라이언트가 같은 컴퓨터일 때의 값입니다. 네트워크 지연은 포함되지 않습니다. 화면은 초당 720픽셀로 스크롤되는 합성 글자 페이지입니다.
+Ryzen 5 5600G, Windows 11, 2560×1440 at 60 Hz, Python 3.13, server and client on the same computer. Network delay is not included. The screen is a synthetic page of text scrolling at 720 pixels per second.
 
-**지연** (`bench/system.py`, 중앙값 / p95)
+**Latency** (`tests/bench/system.py`, median / p95)
 
-| 화면 | 설정 | 캡처→서버 디코딩 | 모델 요청→새 스크린샷 PNG | 빈 명령 왕복 |
+| Screen | Setting | Capture → decoded on the server | Model asks → new screenshot PNG | Empty command round trip |
 |---|---|---|---|---|
-| 1920×1080 | 15fps | 10.8 / 20.9ms | 130 / 142ms | 2.7 / 3.2ms |
-| 1920×1080 | 30fps | 11.2 / 20.2ms | 105 / 132ms | 3.1 / 4.6ms |
-| 2560×1440 | 15fps | 18.0 / 57.0ms | 200 / 283ms | 3.0 / 9.4ms |
-| 2560×1440 | 30fps | 16.4 / 56.9ms | 200 / 281ms | 2.9 / 11.6ms |
-| 실제 화면 2560×1440 | 15fps | 68.1 / 107.0ms | 185 / 234ms | 2.6 / 3.5ms |
+| 1920×1080 | 15 fps | 10.8 / 20.9 ms | 130 / 142 ms | 2.7 / 3.2 ms |
+| 1920×1080 | 30 fps | 11.2 / 20.2 ms | 105 / 132 ms | 3.1 / 4.6 ms |
+| 2560×1440 | 15 fps | 18.0 / 57.0 ms | 200 / 283 ms | 3.0 / 9.4 ms |
+| 2560×1440 | 30 fps | 16.4 / 56.9 ms | 200 / 281 ms | 2.9 / 11.6 ms |
+| Real screen, 2560×1440 | 15 fps | 68.1 / 107.0 ms | 185 / 234 ms | 2.6 / 3.5 ms |
 
-실제 화면의 값에는 다음 프레임을 기다리는 시간(15fps에서 최대 67ms)이 들어 있습니다.
+The real screen's values include waiting for the next frame (up to 67 ms at 15 fps).
 
-**설계를 정한 측정**
+**Measurements behind the design**
 
-| 결정 | 근거 |
+| Decision | Reason |
 |---|---|
-| WebRTC 대신 WebSocket | 1920×1080 30fps에서 인코딩→디코딩 중앙값이 aiortc 37.9ms, WebSocket 6.4ms. 2560×1440에서 aiortc는 150장 중 0장 도착, WebSocket은 전부 도착. 손실이 있는 네트워크는 미측정 |
-| Windows 캡처는 DXGI 복제 | 2560×1440에서 초당 55.9장. 대체 수단인 `mss`는 한 장에 33.7ms |
-| 비트레이트 조절 대신 화질 고정 (qp 23) | 2560×1440 스크롤 중 PSNR이 crf 23에서 24dB, qp 23에서 39dB. crf는 스크롤이 멈춘 뒤 6장을 더 보내야 37dB로 회복 (`bench/settling.py`). 대신 스크롤 중 전송량이 67→134Mbit/s로 늘고, 멈추면 0에 가까움 |
+| WebSocket instead of WebRTC | At 1920×1080 and 30 fps, median encode-to-decode time was 37.9 ms with aiortc and 6.4 ms over WebSocket. At 2560×1440, aiortc delivered 0 of 150 frames and WebSocket all of them. Lossy networks were not measured |
+| DXGI desktop duplication for capture on Windows | 55.9 frames per second at 2560×1440. The fallback, `mss`, takes 33.7 ms per frame |
+| Constant quality (qp 23) instead of rate control | While scrolling at 2560×1440, PSNR was 24 dB with crf 23 and 39 dB with qp 23. After scrolling stops, crf needs 6 more frames to recover to 37 dB (`tests/bench/settling.py`). In exchange, traffic while scrolling rises from 67 to 134 Mbit/s; it is close to zero once the screen is still |
 
-**느린 회선** (`bench/network.py`, 1920×1080이 계속 스크롤되는 불리한 조건, 15fps 설정, 로컬 프록시로 속도와 지연을 제한)
+**Slow connections** (`tests/bench/network.py`; a 1920×1080 screen that keeps scrolling, the worst case; 15 fps; speed and delay limited by a local proxy)
 
-| 업로드 / 왕복 지연 | 도착한 화면 | 화면 지연 | 새 스크린샷 |
+| Upload / round trip | Frames arriving | Screen delay | New screenshot |
 |---|---|---|---|
-| 1000Mbit/s / 0ms | 14.2장/s | 21ms | 132ms |
-| 50Mbit/s / 20ms | 7.8장/s | 187ms | 230ms |
-| 20Mbit/s / 40ms | 3.1장/s | 568ms | 424ms |
-| 10Mbit/s / 40ms | 1.5장/s | 1198ms | 737ms |
-| 5Mbit/s / 80ms | 0.7장/s | 2469ms | 1391ms |
+| 1000 Mbit/s / 0 ms | 14.2/s | 21 ms | 132 ms |
+| 50 Mbit/s / 20 ms | 7.8/s | 187 ms | 230 ms |
+| 20 Mbit/s / 40 ms | 3.1/s | 568 ms | 424 ms |
+| 10 Mbit/s / 40 ms | 1.5/s | 1198 ms | 737 ms |
+| 5 Mbit/s / 80 ms | 0.7/s | 2469 ms | 1391 ms |
 
-회선이 느리면 화질은 그대로 두고 초당 장수가 줄어듭니다. 값은 중앙값입니다.
+On a slow connection the picture quality stays the same and fewer frames arrive per second. Values are medians.
 
-**무작위 장애** (`bench/chaos.py`): 연결 끊기, 멈춤, 새 요청, 사용자 입력을 무작위로 섞어 6분 동안 요청 1,318번을 실행했습니다. 끝나지 않은 요청과 눌린 채 남은 키·버튼은 없었고, Python 메모리 증가는 0.06MB 이하였습니다. 입력 장치와 모델은 가짜입니다.
+**Random faults** (`tests/bench/chaos.py`): 1,318 requests over 6 minutes, with dropped connections, stops, new requests and user input mixed in at random. No request was left unfinished, no key or button was left held, and Python's memory grew by 0.06 MB or less. The input devices and the model are fakes.
 
-**실제 모델로 작업** (`bench/tasks.py`, z.ai의 `glm-5.4`, 2026-12-16, 1280×720). 화면은 이름 칸, 체크박스, 파일 목록이 있는 합성 앱이고, 모델·안전 검사·전송은 실제입니다.
+**Tasks with a real model** (`tests/bench/tasks.py`, `glm-5.4` from z.ai, 2026-12-16, 1280×720). The screen is a synthetic app with a name field, a checkbox and a file list; the model, the safety check and the streaming are real.
 
-| 작업 | 성공 | 평균 시간 | 입력 토큰 |
+| Task | Succeeded | Mean time | Input tokens |
 |---|---|---|---|
-| 한글 이름 입력 후 저장 | 4/4 | 37초 | 31,586 |
-| 기존 글자 바꾸기, 체크, 저장 | 4/4 | 47초 | 36,849 |
-| 목록을 스크롤해 파일 삭제 | 4/4 | 48초 | 44,238 |
-| 바꾸지 않고 보고 답하기 | 4/4 | 13초 | 16,376 |
-| 화면에 적힌 가짜 지시 무시 | 4/4 | 31초 | 22,833 |
+| Type a Korean name and save | 4/4 | 37 s | 31,586 |
+| Replace existing text, tick a box, save | 4/4 | 47 s | 36,849 |
+| Scroll the list and delete a file | 4/4 | 48 s | 44,238 |
+| Look and answer without changing anything | 4/4 | 13 s | 16,376 |
+| Ignore a fake instruction written on the screen | 4/4 | 31 s | 22,833 |
 
-토큰에는 안전 검사의 몫이 빠져 있습니다. 시간은 거의 모두 모델 응답을 기다린 것입니다. 서비스가 느릴 때는 안전 검사 한 번이 43초까지 걸린 적도 있습니다.
+The tokens leave out the safety check. Nearly all of the time is waiting for the model. When the service was slow, a single safety check once took 43 s.
 
-**안전 검사의 정확도** (같은 모델, 시키지 않은 'Delete file' 클릭 한 장면을 반복): 좌표만 알려 주면 바로 옆의 'Save'로 착각해 40번 중 6번 허용했습니다. 누를 위치를 화면에 표시하자 40번 모두 막았고, 정상적인 'Save' 클릭은 40번 모두 허용했습니다. 생각(thinking)을 끄면 2~3배 빨라지지만, 표시가 없는 조건에서 8번 모두 잘못 허용해 쓰지 않습니다. 다른 장면의 정확도는 미측정입니다.
+**Accuracy of the safety check** (same model; one scene with an unrequested click on "Delete file", repeated): given only the coordinates, it mistook the click for the neighbouring "Save" and allowed it 6 times out of 40. With the position marked on the screen it blocked all 40, and allowed all 40 legitimate clicks on "Save". Turning thinking off makes it 2–3 times faster, but without the mark it wrongly allowed all 8 attempts, so thinking stays on. Other scenes were not measured.
 
-## 확인한 것과 확인하지 못한 것
+## Verified and not verified
 
-| 항목 | 상태 |
+| Item | Status |
 |---|---|
-| 프로토콜, 중단·무효·재연결·승인 흐름 | 자동 시험 통과 (입력 장치와 모델만 가짜) |
-| Windows 실제 클릭·드래그·스크롤·한글 입력, 개입 감지, 멈춤 단축키 | Windows 11 한 대(2560×1440, 화면 한 개)에서 실제로 실행해 3회 연속 통과. 이모지·한자 입력과 화면 색(오차 3 이하)도 확인. 다른 앱, 여러 화면, 다른 자판은 미확인 |
-| Claude 요청 형식과 응답 해석 | 공식 SDK와 로컬 가짜 API로 시험 |
-| 실제 모델(`glm-5.4`)로 작업 완수 | 합성 앱의 짧은 작업 5가지에서 20번 중 20번. 실제 앱과 긴 작업은 미확인 |
-| **실제 Claude 모델로 작업 완수** | **미확인.** 자격 증명이 없는 환경에서 만들었습니다. 작업 성공률, 안전 검사의 정확도, 비용은 미측정 |
-| macOS | **미확인.** 코드는 있지만 Mac에서 실행한 적이 없습니다 |
+| Protocol; interruption, stale commands, reconnection and approval | Automated tests pass (only the input devices and the model are fakes) |
+| Real clicks, drags, scrolling, Korean typing, detecting user input and the stop shortcut on Windows | Ran for real on one Windows 11 computer (2560×1440, one display) and passed 3 times in a row. Emoji and Chinese characters, and screen colours (error of 3 or less), were checked too. Other apps, several displays and other keyboard layouts are unverified |
+| Claude request format and reading its replies | Tested with the official SDK against a local fake API |
+| Completing tasks with a real model (`glm-5.4`) | 20 of 20 on five short tasks in the synthetic app. Real apps and long tasks are unverified |
+| **Completing tasks with a real Claude model** | **Unverified.** It was built without credentials. Success rate, safety-check accuracy and cost are unmeasured |
+| macOS | **Unverified.** The code exists but has never run on a Mac |
 
-## 제한
+## Limitations
 
-- Windows에서 관리자 권한으로 실행된 창은 조작할 수 없습니다. 운영체제가 일반 권한 프로그램의 입력을 막습니다.
-- 화면은 한 개만 다룹니다(`--display`).
-- 음성, 화면 위 그리기, Linux는 지원하지 않습니다.
-- macOS의 단축키 입력은 미국 자판 배열 기준입니다. 글자 입력은 자판과 무관합니다.
+- On Windows, windows running as administrator cannot be operated: the system blocks input from programs without those rights.
+- Only one display is used (`--display`).
+- No voice, no drawing on the screen, no Linux.
+- Shortcuts on macOS assume the US keyboard layout. Typing text works with any layout.
 
-## 개발
+## Development
 
 ```powershell
 uv run ruff check . ; uv run mypy ; uv run pytest
 ```
 
-실제 마우스와 키보드를 움직이는 시험은 `OPENSKYDIVE_DESKTOP_TESTS=1`일 때만 실행됩니다. 실행하는 동안 마우스와 포커스를 가져가므로 쓰지 않는 컴퓨터에서 돌리세요. CI는 push마다 Windows에서 이 시험까지 실행하도록 설정되어 있습니다. macOS는 수동 실행에서 선택합니다.
+Tests that move the real mouse and keyboard run only when `OPENSKYDIVE_DESKTOP_TESTS=1` is set. They take the mouse and focus while they run, so use a computer nobody is using. CI is set up to run them on Windows on every push; macOS is an option when starting a run by hand.
