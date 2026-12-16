@@ -48,6 +48,15 @@ class InputBackend(Protocol):
         """Whether key strokes would go to this process."""
         ...
 
+    def refuses_point(self, x: int, y: int) -> bool:
+        """Whether the window there would drop synthetic input without any error (Windows: it runs with
+        higher privileges than this process)."""
+        ...
+
+    def refuses_focus(self) -> bool:
+        """The same for the window that gets key strokes."""
+        ...
+
 
 OnUserAction = Callable[[UserAction], None]
 OnStop = Callable[[], object]

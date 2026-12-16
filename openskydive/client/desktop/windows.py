@@ -197,12 +197,74 @@ def _send(*events: _INPUT) -> None:
         raise InputError(f"Windows blocked the input (error {ctypes.get_last_error()})")
 
 
-def _is_own_window(window: int | None) -> bool:
+def _process_of(window: int | None) -> int | None:
     if not window:
-        return False
+        return None
     process = wintypes.DWORD()
     user32.GetWindowThreadProcessId(window, ctypes.byref(process))
-    return process.value == os.getpid()
+    return process.value
+
+
+def _is_own_window(window: int | None) -> bool:
+    return _process_of(window) == os.getpid()
+
+
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+_TOKEN_QUERY = 0x0008
+_TOKEN_INTEGRITY_LEVEL = 25
+
+advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+kernel32.OpenProcess.restype = wintypes.HANDLE
+kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+advapi32.GetTokenInformation.argtypes = [
+    wintypes.HANDLE,
+    ctypes.c_int,
+    ctypes.c_void_p,
+    wintypes.DWORD,
+    ctypes.POINTER(wintypes.DWORD),
+]
+advapi32.GetSidSubAuthorityCount.argtypes = [ctypes.c_void_p]
+advapi32.GetSidSubAuthorityCount.restype = ctypes.POINTER(ctypes.c_ubyte)
+advapi32.GetSidSubAuthority.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+advapi32.GetSidSubAuthority.restype = ctypes.POINTER(wintypes.DWORD)
+
+
+def integrity_level(pid: int) -> int | None:
+    """The process's mandatory integrity level (0x2000 medium, 0x3000 high), or None if it cannot be read."""
+    process = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not process:
+        return None
+    token = wintypes.HANDLE()
+    try:
+        if not advapi32.OpenProcessToken(process, _TOKEN_QUERY, ctypes.byref(token)):
+            return None
+        try:
+            size = wintypes.DWORD()
+            advapi32.GetTokenInformation(token, _TOKEN_INTEGRITY_LEVEL, None, 0, ctypes.byref(size))
+            buffer = ctypes.create_string_buffer(size.value)
+            if not advapi32.GetTokenInformation(
+                token, _TOKEN_INTEGRITY_LEVEL, buffer, size, ctypes.byref(size)
+            ):
+                return None
+            # TOKEN_MANDATORY_LABEL starts with the SID pointer; the level is its last sub-authority.
+            sid = ctypes.cast(buffer, ctypes.POINTER(ctypes.c_void_p))[0]
+            count = advapi32.GetSidSubAuthorityCount(sid)[0]
+            return int(advapi32.GetSidSubAuthority(sid, count - 1)[0])
+        finally:
+            kernel32.CloseHandle(token)
+    finally:
+        kernel32.CloseHandle(process)
+
+
+def _outranks_this_process(window: int | None) -> bool:
+    """Windows drops input sent to a window of a higher integrity level (UIPI) and reports success."""
+    pid = _process_of(window)
+    if pid is None:
+        return False
+    theirs, ours = integrity_level(pid), integrity_level(os.getpid())
+    return theirs is not None and ours is not None and theirs > ours
 
 
 class WindowsInput:
@@ -269,6 +331,12 @@ class WindowsInput:
 
     def owns_focus(self) -> bool:
         return _is_own_window(user32.GetForegroundWindow())
+
+    def refuses_point(self, x: int, y: int) -> bool:
+        return _outranks_this_process(user32.WindowFromPoint(wintypes.POINT(x, y)))
+
+    def refuses_focus(self) -> bool:
+        return _outranks_this_process(user32.GetForegroundWindow())
 
 
 # Raw Input

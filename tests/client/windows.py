@@ -103,3 +103,11 @@ def test_fast_capture_can_be_reopened() -> None:
 def test_a_character_outside_the_basic_plane_is_not_a_key() -> None:
     with pytest.raises(UnmappedKeyError):
         win.WindowsInput().resolve(KeyChord(key="\U0001f600"))
+
+
+def test_the_privilege_of_a_process_can_be_read() -> None:
+    import os
+
+    level = win.integrity_level(os.getpid())
+    assert level is not None and 0x2000 <= level <= 0x4000
+    assert win.integrity_level(0) is None

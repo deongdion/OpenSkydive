@@ -526,3 +526,13 @@ async def test_health_says_nothing_about_sessions(start) -> None:
         http.get(system.url.replace("/v1/session", "/healthz")) as response,
     ):
         assert await response.json() == {"status": "ok"}
+
+
+async def test_a_window_that_would_drop_input_is_reported_not_clicked(start) -> None:
+    """Windows drops input to an administrator's window without an error; success would be a lie."""
+    system = await start(LOOK, acts(do("a", Click(at=Point(x=10, y=10)))), says("ok"))
+    system.input.elevated_area = REGION
+    assert await system.ask("go") is TurnOutcome.COMPLETED
+    [result] = system.model.results[-1]
+    assert result.failed and "administrator" in result.text
+    assert system.input.events == []

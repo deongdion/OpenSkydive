@@ -69,6 +69,8 @@ class FakeInput:
     typed: str = ""
     own_focus: bool = False
     own_area: Rect | None = None
+    elevated_area: Rect | None = None
+    elevated_focus: bool = False
     on_event: Callable[[tuple[object, ...]], None] = lambda event: None
 
     def _log(self, *event: object) -> None:
@@ -103,6 +105,12 @@ class FakeInput:
 
     def owns_focus(self) -> bool:
         return self.own_focus
+
+    def refuses_point(self, x: int, y: int) -> bool:
+        return self.elevated_area is not None and self.elevated_area.contains(x, y)
+
+    def refuses_focus(self) -> bool:
+        return self.elevated_focus
 
 
 @dataclass(frozen=True)

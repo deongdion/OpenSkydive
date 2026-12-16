@@ -135,7 +135,7 @@ On slower links quality is kept and the frame rate drops: a continuously scrolli
 **Limitations**
 
 - One display at a time (`--display`).
-- On Windows, apps running as administrator cannot be controlled.
+- On Windows, apps running as administrator cannot be controlled. Steps aimed at them are refused and reported to the model, rather than dropped by Windows without notice.
 - macOS shortcuts assume a US keyboard layout; typing text works with any layout.
 - On macOS, while a password field has focus, the system hides key presses, so your typing may not interrupt the model there. The mouse still does.
 - No Linux support.

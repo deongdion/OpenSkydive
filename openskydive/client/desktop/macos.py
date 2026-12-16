@@ -178,6 +178,12 @@ class MacInput:
     def owns_point(self, x: int, y: int) -> bool:
         return _topmost_owner(x, y) == os.getpid()
 
+    def refuses_point(self, x: int, y: int) -> bool:
+        return False
+
+    def refuses_focus(self) -> bool:
+        return False
+
     def owns_focus(self) -> bool:
         application = NSWorkspace.sharedWorkspace().frontmostApplication()
         return application is not None and application.processIdentifier() == os.getpid()

@@ -46,6 +46,7 @@ InspectRegion = Callable[[SentFrame, Rect], bytes]
 SendResult = Callable[[CommandResult], None]
 SendInspection = Callable[[str, bytes], None]
 
+_ELEVATED = "that window runs as administrator; Windows drops input sent to it from OpenSkydive"
 _TEXT_PARTS = re.compile(r"\r\n|\n|\r|\t|[^\r\n\t]+")
 
 
@@ -228,8 +229,8 @@ class CommandExecutor:
             raise _skip(
                 ReasonCode.STALE_CONTEXT, "the user used the mouse or keyboard; look at a new screenshot"
             )
-        if command.device is InputDevice.KEYBOARD and self._backend.owns_focus():
-            raise _skip(ReasonCode.PROTECTED_WINDOW, "the keyboard focus is in the OpenSkydive window")
+        if command.device is InputDevice.KEYBOARD:
+            self._check_focus()
         return frame
 
     async def _execute(self, pending: _Pending) -> Point | None:
@@ -316,6 +317,14 @@ class CommandExecutor:
     def _check_pointer_target(self, x: int, y: int) -> None:
         if self._backend.owns_point(x, y):
             raise _skip(ReasonCode.PROTECTED_WINDOW, "that point belongs to the OpenSkydive window")
+        if self._backend.refuses_point(x, y):
+            raise _skip(ReasonCode.PROTECTED_WINDOW, _ELEVATED)
+
+    def _check_focus(self) -> None:
+        if self._backend.owns_focus():
+            raise _skip(ReasonCode.PROTECTED_WINDOW, "the keyboard focus is in the OpenSkydive window")
+        if self._backend.refuses_focus():
+            raise _skip(ReasonCode.PROTECTED_WINDOW, _ELEVATED)
 
     async def _move(self, target: tuple[int, int]) -> None:
         start = self._backend.cursor()
@@ -365,8 +374,7 @@ class CommandExecutor:
                 return
             for part in self._text_parts(text):
                 self._check_interrupted()
-                if self._backend.owns_focus():
-                    raise _skip(ReasonCode.PROTECTED_WINDOW, "the focus moved to the OpenSkydive window")
+                self._check_focus()
                 if part in ("\r\n", "\n", "\r"):
                     await self._tap(NamedKey.ENTER)
                 elif part == "\t":
