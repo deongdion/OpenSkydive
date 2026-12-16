@@ -46,7 +46,9 @@ def _session_url(text: str, allow_insecure: bool) -> str:
 
 
 def parse_settings(arguments: list[str] | None = None) -> Settings:
-    parser = argparse.ArgumentParser(prog="openskydive", description="Let the model use this computer.")
+    parser = argparse.ArgumentParser(
+        prog="openskydive client", description="Let the model use this computer."
+    )
     parser.add_argument("--server", default=DEFAULT_URL, help="server address (default: %(default)s)")
     parser.add_argument("--allow-insecure", action="store_true", help="allow http to another machine")
     parser.add_argument("--display", type=int, default=0, help="display number, starting at 0")

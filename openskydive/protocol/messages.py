@@ -234,6 +234,11 @@ _client: TypeAdapter[ClientMessage] = TypeAdapter(ClientMessage)
 _server: TypeAdapter[ServerMessage] = TypeAdapter(ServerMessage)
 
 
+def schemas() -> dict[str, object]:
+    """What each side may send as text, for writing another client or server."""
+    return {"client": _client.json_schema(), "server": _server.json_schema()}
+
+
 def encode_client(message: ClientMessage) -> str:
     return _client.dump_json(message, exclude_none=True).decode()
 

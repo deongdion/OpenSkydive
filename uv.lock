@@ -7,14 +7,6 @@ resolution-markers = [
     "python_full_version < '3.12'",
 ]
 
-[manifest]
-members = [
-    "openskydive",
-    "openskydive-client",
-    "openskydive-protocol",
-    "openskydive-server",
-]
-
 [[package]]
 name = "aiohappyeyeballs"
 version = "2.7.1"
@@ -1188,11 +1180,19 @@ wheels = [
 [[package]]
 name = "openskydive"
 version = "0.1.0"
-source = { virtual = "." }
+source = { editable = "." }
 dependencies = [
-    { name = "openskydive-client" },
-    { name = "openskydive-protocol" },
-    { name = "openskydive-server" },
+    { name = "aiohttp" },
+    { name = "anthropic" },
+    { name = "av", version = "18.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "av", version = "19.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "mss" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "pillow" },
+    { name = "pydantic" },
+    { name = "pyobjc-framework-cocoa", marker = "sys_platform == 'darwin'" },
+    { name = "pyobjc-framework-quartz", marker = "sys_platform == 'darwin'" },
 ]
 
 [package.dev-dependencies]
@@ -1205,9 +1205,15 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "openskydive-client", editable = "client" },
-    { name = "openskydive-protocol", editable = "protocol" },
-    { name = "openskydive-server", editable = "server" },
+    { name = "aiohttp", specifier = ">=3.11" },
+    { name = "anthropic", specifier = ">=2.5" },
+    { name = "av", specifier = ">=15" },
+    { name = "mss", specifier = ">=10" },
+    { name = "numpy", specifier = ">=2" },
+    { name = "pillow", specifier = ">=11" },
+    { name = "pydantic", specifier = ">=2.10" },
+    { name = "pyobjc-framework-cocoa", marker = "sys_platform == 'darwin'", specifier = ">=11" },
+    { name = "pyobjc-framework-quartz", marker = "sys_platform == 'darwin'", specifier = ">=11" },
 ]
 
 [package.metadata.requires-dev]
@@ -1216,68 +1222,6 @@ dev = [
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=1" },
     { name = "ruff", specifier = ">=0.8" },
-]
-
-[[package]]
-name = "openskydive-client"
-version = "0.1.0"
-source = { editable = "client" }
-dependencies = [
-    { name = "aiohttp" },
-    { name = "av", version = "18.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "av", version = "19.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "mss" },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "openskydive-protocol" },
-    { name = "pillow" },
-    { name = "pyobjc-framework-cocoa", marker = "sys_platform == 'darwin'" },
-    { name = "pyobjc-framework-quartz", marker = "sys_platform == 'darwin'" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "aiohttp", specifier = ">=3.11" },
-    { name = "av", specifier = ">=15" },
-    { name = "mss", specifier = ">=10" },
-    { name = "numpy", specifier = ">=2" },
-    { name = "openskydive-protocol", editable = "protocol" },
-    { name = "pillow", specifier = ">=11" },
-    { name = "pyobjc-framework-cocoa", marker = "sys_platform == 'darwin'", specifier = ">=11" },
-    { name = "pyobjc-framework-quartz", marker = "sys_platform == 'darwin'", specifier = ">=11" },
-]
-
-[[package]]
-name = "openskydive-protocol"
-version = "0.1.0"
-source = { editable = "protocol" }
-dependencies = [
-    { name = "pydantic" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "pydantic", specifier = ">=2.10" }]
-
-[[package]]
-name = "openskydive-server"
-version = "0.1.0"
-source = { editable = "server" }
-dependencies = [
-    { name = "aiohttp" },
-    { name = "anthropic" },
-    { name = "av", version = "18.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "av", version = "19.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "openskydive-protocol" },
-    { name = "pillow" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "aiohttp", specifier = ">=3.11" },
-    { name = "anthropic", specifier = ">=2.5" },
-    { name = "av", specifier = ">=15" },
-    { name = "openskydive-protocol", editable = "protocol" },
-    { name = "pillow", specifier = ">=11" },
 ]
 
 [[package]]

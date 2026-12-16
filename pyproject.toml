@@ -3,18 +3,27 @@ name = "openskydive"
 version = "0.1.0"
 description = "Computer-use client and server: live screen streaming in, guarded mouse and keyboard commands out."
 requires-python = ">=3.11"
-dependencies = ["openskydive-protocol", "openskydive-client", "openskydive-server"]
+dependencies = [
+    "aiohttp>=3.11",
+    "anthropic>=2.5",
+    "av>=15",
+    "mss>=10",
+    "numpy>=2",
+    "pillow>=11",
+    "pydantic>=2.10",
+    "pyobjc-framework-Cocoa>=11; sys_platform == 'darwin'",
+    "pyobjc-framework-Quartz>=11; sys_platform == 'darwin'",
+]
 
-[tool.uv]
-package = false
+[project.scripts]
+openskydive = "openskydive.__main__:main"
 
-[tool.uv.workspace]
-members = ["protocol", "client", "server"]
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
 
-[tool.uv.sources]
-openskydive-protocol = { workspace = true }
-openskydive-client = { workspace = true }
-openskydive-server = { workspace = true }
+[tool.hatch.build.targets.wheel]
+packages = ["openskydive"]
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-asyncio>=1", "ruff>=0.8", "mypy>=1.13"]
@@ -22,7 +31,7 @@ dev = ["pytest>=8", "pytest-asyncio>=1", "ruff>=0.8", "mypy>=1.13"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-testpaths = ["protocol/tests", "client/tests", "server/tests", "tests"]
+testpaths = ["tests"]
 addopts = "--import-mode=importlib"
 # Test files are named after what they test, without a `test_` prefix. `apps/` holds programs, not tests.
 python_files = ["*.py"]
@@ -43,9 +52,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 [tool.mypy]
 python_version = "3.11"
 strict = true
-explicit_package_bases = true
-mypy_path = ["protocol", "client", "server"]
-packages = ["openskydive.protocol", "openskydive.client", "openskydive.server"]
+packages = ["openskydive"]
 
 [[tool.mypy.overrides]]
 module = ["Quartz", "AppKit"]

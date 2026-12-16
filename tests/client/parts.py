@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from openskydive.client.activity import UserAction, UserActivity
@@ -59,12 +61,21 @@ def test_real_screen_is_captured_at_full_size() -> None:
         source.close()
 
 
-def test_server_subcommand_reaches_the_server(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    from openskydive.client import __main__ as entry
+@pytest.mark.parametrize(
+    ("part", "usage"), [("client", "openskydive client"), ("server", "openskydive server")]
+)
+def test_each_part_has_its_command(part: str, usage: str, capsys: pytest.CaptureFixture[str]) -> None:
+    from openskydive.__main__ import main
 
-    monkeypatch.setattr("sys.argv", ["openskydive", "server", "--help"])
     with pytest.raises(SystemExit):
-        entry.main()
-    assert "usage: openskydive server" in capsys.readouterr().out
+        main([part, "--help"])
+    assert f"usage: {usage}" in capsys.readouterr().out
+
+
+def test_protocol_command_prints_the_schemas(capsys: pytest.CaptureFixture[str]) -> None:
+    from openskydive.__main__ import main
+
+    main(["protocol"])
+    printed = json.loads(capsys.readouterr().out)
+    assert set(printed) == {"client", "server"}
+    assert "oneOf" in json.dumps(printed["client"]) or "anyOf" in json.dumps(printed["client"])
