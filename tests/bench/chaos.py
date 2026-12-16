@@ -88,12 +88,17 @@ async def main() -> None:
     parser.add_argument("--debug", action="store_true")
     options = parser.parse_args()
     dice = random.Random(options.seed)
-    model = ScriptedModel([lambda results: random_reply(dice, results)] * 1_000_000)  # type: ignore[list-item]
+    model = ScriptedModel([lambda results: random_reply(dice, results)] * 1_000_000)
     counts: collections.Counter[str] = collections.Counter()
     problems: list[str] = []
-    with tempfile.TemporaryDirectory() as folder:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         store = Store(Path(folder) / "record.sqlite3")
-        service = Service(ServiceSettings("t", 2, 5, 5, 5, 5, step_limit=50), model, None, store)
+        service = Service(
+            ServiceSettings("t", 2, 5, 5, answer_seconds=30, start_seconds=5, heartbeat=5, step_limit=50),
+            model,
+            None,
+            store,
+        )
         runner = web.AppRunner(service.application(), shutdown_timeout=1)
         await runner.setup()
         await web.TCPSite(runner, "127.0.0.1", 0).start()

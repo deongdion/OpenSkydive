@@ -96,10 +96,12 @@ async def run(width: int, height: int, fps: int, real: bool) -> None:
         delays.append((now_us() - message.captured_at_us) / 1e3)
 
     RemoteDesktop.received_frame = received  # type: ignore[method-assign]
-    model = ScriptedModel([probe.step] * 100_000)  # type: ignore[list-item]
-    with tempfile.TemporaryDirectory() as folder:
+    model = ScriptedModel([probe.step] * 100_000)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         store = Store(Path(folder) / "record.sqlite3")
-        limits = ServiceSettings("t", 1, 5, 5, 5, 10, step_limit=100_000)
+        limits = ServiceSettings(
+            "t", 1, 5, 5, answer_seconds=30, start_seconds=5, heartbeat=10, step_limit=100_000
+        )
         runner = web.AppRunner(Service(limits, model, None, store).application(), shutdown_timeout=1)
         await runner.setup()
         await web.TCPSite(runner, "127.0.0.1", 0).start()

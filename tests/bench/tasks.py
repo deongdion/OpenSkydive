@@ -190,6 +190,12 @@ class App:
     def owns_focus(self) -> bool:
         return False
 
+    def refuses_point(self, x: int, y: int) -> bool:
+        return False
+
+    def refuses_focus(self) -> bool:
+        return False
+
 
 @dataclass(frozen=True)
 class Task:
@@ -247,9 +253,11 @@ async def run(task: Task, api: ApiKind, model: str, trace: bool) -> Run:
         claude, ClaudeSettings(model, Effort.LOW, 16_000)
     )
     defaults, view, asked = client_settings([]), RecordingView(), 0
-    with tempfile.TemporaryDirectory() as folder:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         store = Store(Path(folder) / "record.sqlite3")
-        settings = ServiceSettings("t", 1, 5, 10, 5, 30, step_limit=30)
+        settings = ServiceSettings(
+            "t", 1, 5, 10, answer_seconds=30, start_seconds=5, heartbeat=30, step_limit=30
+        )
         runner = web.AppRunner(Service(settings, operator, guardian, store).application(), shutdown_timeout=1)
         await runner.setup()
         await web.TCPSite(runner, "127.0.0.1", 0).start()

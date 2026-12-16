@@ -43,7 +43,8 @@ def run(case: Case, width: int, height: int) -> None:
     }
     decoder = av.CodecContext.create("h264", "r")
     decoder.thread_type = "SLICE"
-    moving, still = [], []
+    moving: list[tuple[float, float, float]] = []
+    still: list[tuple[float, float, float]] = []
     for index in range(MOVING + STILL):
         page = pages[min(index, MOVING - 1)]
         page.pts = index
