@@ -315,6 +315,14 @@ def _all_inputs() -> dict[Member, TypeAdapter[Any]]:
 _POSITIONS: Final = {member: _positions(adapter.json_schema()) for member, adapter in _all_inputs().items()}
 
 
+def positions(name: str) -> frozenset[str]:
+    """The fields of a tool's input that hold positions; none for an unknown tool."""
+    try:
+        return _POSITIONS[Member(name)]
+    except ValueError:
+        return frozenset()
+
+
 def to_pixels(name: str, value: object, width: int, height: int) -> object:
     """Turn the thousandths in a call's positions into pixels of a `width` x `height` picture. Anything
     that is not a list of numbers is left for validation to refuse."""

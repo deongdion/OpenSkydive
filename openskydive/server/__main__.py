@@ -29,7 +29,7 @@ from .model.claude import (
     Effort,
     has_credentials,
 )
-from .model.compatible import CompatibleGuardian, CompatibleModel
+from .model.compatible import CompatibleGuardian, CompatibleModel, Targeting
 from .model.toolset import CoordinateScale
 from .speech import SpeechError, WhisperSettings, WhisperTranscriber
 from .store import Store
@@ -58,6 +58,7 @@ class Settings:
     token_is_new: bool
     speech: WhisperSettings | None
     scale: CoordinateScale
+    targeting: Targeting
 
 
 def _json_object(text: str) -> dict[str, object]:
@@ -100,6 +101,14 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
         help="how the model writes positions, with --api compatible: thousandths for Qwen-VL-like models",
     )
     parser.add_argument(
+        "--targeting",
+        type=Targeting,
+        choices=list(Targeting),
+        default=Targeting.POSITIONS,
+        help="with --api compatible: `descriptions` has the model name what to point at and asks it where "
+        "that is in a second request",
+    )
+    parser.add_argument(
         "--request-options",
         type=_json_object,
         default={},
@@ -131,6 +140,8 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
 
     if options.max_tokens < 1:
         parser.error("--max-tokens must be at least 1")
+    if options.targeting is not Targeting.POSITIONS and options.api is not ApiKind.COMPATIBLE:
+        parser.error("--targeting is for --api compatible")
     if options.request_options and options.api is not ApiKind.COMPATIBLE:
         parser.error("--request-options is for --api compatible")
     if options.coordinates is not CoordinateScale.PIXELS and options.api is not ApiKind.COMPATIBLE:
@@ -174,6 +185,7 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
         if options.speech_model is None
         else WhisperSettings(options.speech_model, options.speech_device, options.speech_compute),
         scale=options.coordinates,
+        targeting=options.targeting,
     )
 
 
@@ -208,7 +220,7 @@ async def serve(settings: Settings) -> None:
         except SpeechError as error:
             sys.exit(str(error))
     model = (
-        CompatibleModel(client, settings.operator, settings.scale)
+        CompatibleModel(client, settings.operator, settings.scale, settings.targeting)
         if compatible
         else ClaudeModel(client, settings.operator)
     )

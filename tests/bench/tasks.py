@@ -47,7 +47,7 @@ from openskydive.server.model.claude import (
     ClaudeSettings,
     Effort,
 )
-from openskydive.server.model.compatible import CompatibleGuardian, CompatibleModel
+from openskydive.server.model.compatible import CompatibleGuardian, CompatibleModel, Targeting
 from openskydive.server.model.toolset import CoordinateScale
 from openskydive.server.store import EventKind, Store
 
@@ -298,6 +298,7 @@ async def run(
     caching: Caching,
     max_tokens: int,
     scale: CoordinateScale,
+    targeting: Targeting,
     request_options: dict[str, object],
     checked: bool,
     trace: bool,
@@ -308,7 +309,9 @@ async def run(
     claude = anthropic.AsyncAnthropic()
     compatible = api is ApiKind.COMPATIBLE
     operating = ClaudeSettings(model, Effort.MEDIUM, max_tokens, caching, request_options)
-    operator = CompatibleModel(claude, operating, scale) if compatible else ClaudeModel(claude, operating)
+    operator: ClaudeModel = ClaudeModel(claude, operating)
+    if compatible:
+        operator = CompatibleModel(claude, operating, scale, targeting)
     guardian = (
         None
         if not checked
@@ -393,6 +396,7 @@ async def main() -> None:
     parser.add_argument("--caching", type=Caching, choices=list(Caching), default=Caching.ON)
     parser.add_argument("--max-tokens", type=int, default=OPERATOR_MAX_TOKENS)
     parser.add_argument("--request-options", type=json.loads, default={})
+    parser.add_argument("--targeting", type=Targeting, choices=list(Targeting), default=Targeting.POSITIONS)
     parser.add_argument(
         "--coordinates", type=CoordinateScale, choices=list(CoordinateScale), default=CoordinateScale.PIXELS
     )
@@ -418,6 +422,7 @@ async def main() -> None:
                 options.caching,
                 options.max_tokens,
                 options.coordinates,
+                options.targeting,
                 options.request_options,
                 not options.no_guardian,
                 options.trace,

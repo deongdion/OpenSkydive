@@ -39,7 +39,7 @@ from openskydive.server.model.base import (
     ZoomIn,
 )
 from openskydive.server.model.claude import Caching, ClaudeGuardian, ClaudeModel, ClaudeSettings, Effort
-from openskydive.server.model.compatible import CompatibleGuardian, CompatibleModel
+from openskydive.server.model.compatible import CompatibleGuardian, CompatibleModel, Targeting
 from openskydive.server.model.toolset import CoordinateScale, Member, to_pixels, translate
 
 SETTINGS = ClaudeSettings("claude-opus-5-5", Effort.MEDIUM, max_tokens=64_000)
@@ -499,3 +499,48 @@ async def test_a_thousandths_model_clicks_in_pixels_of_the_latest_screenshot(api
     (click,) = reply.actions
     assert isinstance(click, Perform) and click.step.command == Click(at=Point(x=1080, y=635))
     assert "thousandths" in api.bodies[0]["system"]
+
+
+async def test_a_described_target_is_located_by_a_second_request(api: FakeApi) -> None:
+    model = CompatibleModel(api.client, SETTINGS, CoordinateScale.THOUSANDTHS, Targeting.DESCRIPTIONS)
+    conversation = model.new_conversation(Platform.WINDOWS)
+    conversation.add_request("save")
+    api.replies = [
+        message("tool_use", tool("s", "screenshot")),
+        message(
+            "tool_use", tool("c", "left_click", coordinate="the Save button"), tool("k", "key", text="a")
+        ),
+        message("tool_use", tool("p", "point", coordinate=[500, 250])),
+    ]
+    await conversation.respond(lambda _: None)
+    conversation.add_results([ActionResult("s", png=_blank_png(1280, 720))])
+    reply = await conversation.respond(lambda _: None)
+    click, key = reply.actions
+    assert isinstance(click, Perform) and click.step.command == Click(at=Point(x=640, y=180))
+    assert isinstance(key, Perform)
+    # The model was given words for positions, no zoom, and the locating request saw the screenshot.
+    tools = {t["name"]: t for t in api.bodies[0]["tools"]}
+    assert "zoom" not in tools
+    assert tools["left_click"]["input_schema"]["properties"]["coordinate"]["anyOf"][0]["type"] == "string"
+    asked = api.bodies[2]
+    assert "the Save button" in json.dumps(asked["messages"]) and '"image"' in json.dumps(asked["messages"])
+    assert reply.usage.input_tokens > 0
+
+
+async def test_a_target_that_cannot_be_found_is_reported_to_the_model(api: FakeApi) -> None:
+    model = CompatibleModel(api.client, SETTINGS, CoordinateScale.PIXELS, Targeting.DESCRIPTIONS)
+    conversation = model.new_conversation(Platform.WINDOWS)
+    conversation.add_request("save")
+    api.replies = [
+        message("tool_use", tool("c", "left_click", coordinate="the Save button")),
+        message("tool_use", tool("s", "screenshot")),
+        message("tool_use", tool("c2", "left_click", coordinate="the Save button")),
+        message("end_turn", {"type": "text", "text": "I see no such button."}),
+    ]
+    (early,) = (await conversation.respond(lambda _: None)).actions
+    assert isinstance(early, InvalidAction) and "screenshot" in early.problem
+    conversation.add_results([ActionResult("c", "take a screenshot first", failed=True)])
+    await conversation.respond(lambda _: None)
+    conversation.add_results([ActionResult("s", png=_blank_png(100, 100))])
+    (missing,) = (await conversation.respond(lambda _: None)).actions
+    assert isinstance(missing, InvalidAction) and "could not find" in missing.problem
