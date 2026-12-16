@@ -1,0 +1,490 @@
+"""Windows input: SendInput to act, Raw Input to notice the person without slowing their input down."""
+
+from __future__ import annotations
+
+import ctypes
+import os
+import secrets
+import threading
+from ctypes import wintypes
+from enum import IntEnum, IntFlag
+from typing import Any
+
+from openskydive.protocol.commands import MouseButton
+from openskydive.protocol.keys import KeyChord, Modifier, NamedKey
+
+from ..activity import UserAction
+from .base import InputError, KeyCode, OnStop, OnUserAction, UnmappedKeyError
+
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+# Marks our own events so the monitor can tell them from the person's. New for every process.
+EVENT_TAG = secrets.randbelow(0x7FFF_FFFF) + 1
+
+ULONG_PTR = ctypes.c_size_t
+LRESULT = ctypes.c_ssize_t
+
+
+class Vk(IntEnum):
+    BACK = 0x08
+    TAB = 0x09
+    RETURN = 0x0D
+    SHIFT = 0x10
+    CONTROL = 0x11
+    MENU = 0x12
+    CAPITAL = 0x14
+    ESCAPE = 0x1B
+    SPACE = 0x20
+    PRIOR = 0x21
+    NEXT = 0x22
+    END = 0x23
+    HOME = 0x24
+    LEFT = 0x25
+    UP = 0x26
+    RIGHT = 0x27
+    DOWN = 0x28
+    SNAPSHOT = 0x2C
+    INSERT = 0x2D
+    DELETE = 0x2E
+    LWIN = 0x5B
+    F1 = 0x70
+
+
+_MODIFIERS = {
+    Modifier.CTRL: Vk.CONTROL,
+    Modifier.SHIFT: Vk.SHIFT,
+    Modifier.ALT: Vk.MENU,
+    Modifier.META: Vk.LWIN,
+}
+_NAMED: dict[NamedKey, int] = {
+    NamedKey.ENTER: Vk.RETURN,
+    NamedKey.TAB: Vk.TAB,
+    NamedKey.ESCAPE: Vk.ESCAPE,
+    NamedKey.SPACE: Vk.SPACE,
+    NamedKey.BACKSPACE: Vk.BACK,
+    NamedKey.DELETE: Vk.DELETE,
+    NamedKey.INSERT: Vk.INSERT,
+    NamedKey.UP: Vk.UP,
+    NamedKey.DOWN: Vk.DOWN,
+    NamedKey.LEFT: Vk.LEFT,
+    NamedKey.RIGHT: Vk.RIGHT,
+    NamedKey.HOME: Vk.HOME,
+    NamedKey.END: Vk.END,
+    NamedKey.PAGE_UP: Vk.PRIOR,
+    NamedKey.PAGE_DOWN: Vk.NEXT,
+    NamedKey.CAPS_LOCK: Vk.CAPITAL,
+    NamedKey.PRINT_SCREEN: Vk.SNAPSHOT,
+    **{NamedKey(f"f{n}"): Vk.F1 + n - 1 for n in range(1, 13)},
+}
+# Keys that share a scan code with the numeric pad and need the extended flag to be told apart.
+_EXTENDED = {
+    Vk.PRIOR, Vk.NEXT, Vk.END, Vk.HOME, Vk.LEFT, Vk.UP, Vk.RIGHT, Vk.DOWN,
+    Vk.SNAPSHOT, Vk.INSERT, Vk.DELETE, Vk.LWIN,
+}  # fmt: skip
+
+
+class _InputType(IntEnum):
+    MOUSE = 0
+    KEYBOARD = 1
+
+
+class _Mouse(IntFlag):
+    MOVE = 0x0001
+    LEFTDOWN = 0x0002
+    LEFTUP = 0x0004
+    RIGHTDOWN = 0x0008
+    RIGHTUP = 0x0010
+    MIDDLEDOWN = 0x0020
+    MIDDLEUP = 0x0040
+    WHEEL = 0x0800
+    HWHEEL = 0x1000
+    VIRTUALDESK = 0x4000
+    ABSOLUTE = 0x8000
+
+
+class _Key(IntFlag):
+    EXTENDED = 0x0001
+    UP = 0x0002
+    UNICODE = 0x0004
+
+
+_BUTTONS = {
+    MouseButton.LEFT: (_Mouse.LEFTDOWN, _Mouse.LEFTUP),
+    MouseButton.RIGHT: (_Mouse.RIGHTDOWN, _Mouse.RIGHTUP),
+    MouseButton.MIDDLE: (_Mouse.MIDDLEDOWN, _Mouse.MIDDLEUP),
+}
+WHEEL_DELTA = 120
+
+
+class _Metric(IntEnum):
+    SWAP_BUTTON = 23
+    DESKTOP_LEFT = 76
+    DESKTOP_TOP = 77
+    DESKTOP_WIDTH = 78
+    DESKTOP_HEIGHT = 79
+
+
+class _ShiftState(IntFlag):
+    """High byte of VkKeyScanEx."""
+
+    SHIFT = 1
+    CONTROL = 2
+    ALT = 4
+
+
+_SHIFT_STATE_KEYS = {_ShiftState.SHIFT: Vk.SHIFT, _ShiftState.CONTROL: Vk.CONTROL, _ShiftState.ALT: Vk.MENU}
+
+
+class _MOUSEINPUT(ctypes.Structure):
+    _fields_ = [
+        ("dx", wintypes.LONG),
+        ("dy", wintypes.LONG),
+        ("mouseData", wintypes.DWORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
+class _KEYBDINPUT(ctypes.Structure):
+    _fields_ = [
+        ("wVk", wintypes.WORD),
+        ("wScan", wintypes.WORD),
+        ("dwFlags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ULONG_PTR),
+    ]
+
+
+class _InputUnion(ctypes.Union):
+    _fields_ = [("mi", _MOUSEINPUT), ("ki", _KEYBDINPUT)]
+
+
+class _INPUT(ctypes.Structure):
+    _fields_ = [("type", wintypes.DWORD), ("u", _InputUnion)]
+
+
+user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(_INPUT), ctypes.c_int]
+user32.SendInput.restype = wintypes.UINT
+user32.WindowFromPoint.argtypes = [wintypes.POINT]
+user32.WindowFromPoint.restype = wintypes.HWND
+user32.GetForegroundWindow.restype = wintypes.HWND
+user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+user32.GetKeyboardLayout.restype = wintypes.HKL
+user32.VkKeyScanExW.argtypes = [wintypes.WCHAR, wintypes.HKL]
+user32.VkKeyScanExW.restype = ctypes.c_short
+
+
+def make_dpi_aware() -> None:
+    """Use physical pixels everywhere. Must run before the process creates a window."""
+    per_monitor_v2 = ctypes.c_void_p(-4)
+    user32.SetProcessDpiAwarenessContext(per_monitor_v2)
+
+
+def _mouse(flags: int, dx: int = 0, dy: int = 0, data: int = 0) -> _INPUT:
+    event = _MOUSEINPUT(dx, dy, data & 0xFFFF_FFFF, flags, 0, EVENT_TAG)
+    return _INPUT(_InputType.MOUSE, _InputUnion(mi=event))
+
+
+def _keyboard(vk: int, scan: int, flags: int) -> _INPUT:
+    return _INPUT(_InputType.KEYBOARD, _InputUnion(ki=_KEYBDINPUT(vk, scan, flags, 0, EVENT_TAG)))
+
+
+def _send(*events: _INPUT) -> None:
+    array = (_INPUT * len(events))(*events)
+    if user32.SendInput(len(events), array, ctypes.sizeof(_INPUT)) != len(events):
+        raise InputError(f"Windows blocked the input (error {ctypes.get_last_error()})")
+
+
+def _is_own_window(window: int | None) -> bool:
+    if not window:
+        return False
+    process = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(window, ctypes.byref(process))
+    return process.value == os.getpid()
+
+
+class WindowsInput:
+    def cursor(self) -> tuple[int, int]:
+        point = wintypes.POINT()
+        if not user32.GetCursorPos(ctypes.byref(point)):
+            raise InputError("the cursor position is not available")
+        return point.x, point.y
+
+    def move(self, x: int, y: int, held: MouseButton | None) -> None:
+        left = user32.GetSystemMetrics(_Metric.DESKTOP_LEFT)
+        top = user32.GetSystemMetrics(_Metric.DESKTOP_TOP)
+        width = user32.GetSystemMetrics(_Metric.DESKTOP_WIDTH)
+        height = user32.GetSystemMetrics(_Metric.DESKTOP_HEIGHT)
+        # Absolute positions run from 0 to 65535 across the whole desktop; aim at the pixel's centre.
+        dx = int((x - left + 0.5) * 65536 / width)
+        dy = int((y - top + 0.5) * 65536 / height)
+        _send(_mouse(_Mouse.MOVE | _Mouse.ABSOLUTE | _Mouse.VIRTUALDESK, dx, dy))
+
+    def button(self, button: MouseButton, down: bool, click_count: int) -> None:
+        # SendInput works on physical buttons, so undo the "swap buttons" setting.
+        if user32.GetSystemMetrics(_Metric.SWAP_BUTTON) and button is not MouseButton.MIDDLE:
+            button = MouseButton.RIGHT if button is MouseButton.LEFT else MouseButton.LEFT
+        _send(_mouse(_BUTTONS[button][0 if down else 1]))
+
+    def scroll(self, down: int, right: int) -> None:
+        if down:
+            _send(_mouse(_Mouse.WHEEL, data=-down * WHEEL_DELTA))
+        if right:
+            _send(_mouse(_Mouse.HWHEEL, data=right * WHEEL_DELTA))
+
+    def resolve(self, chord: KeyChord) -> tuple[KeyCode, ...]:
+        codes: list[int] = [_MODIFIERS[m] for m in chord.modifiers]
+        if isinstance(chord.key, NamedKey):
+            codes.append(_NAMED[chord.key])
+        elif chord.key is not None:
+            # With other modifiers "S" means the S key; alone it means a capital letter.
+            character = chord.key.lower() if codes else chord.key
+            thread = user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), None)
+            found = user32.VkKeyScanExW(character, user32.GetKeyboardLayout(thread))
+            if found == -1:
+                raise UnmappedKeyError(f"the keyboard layout has no key for {character!r}")
+            shift_state = found >> 8
+            for bit, vk in _SHIFT_STATE_KEYS.items():
+                if shift_state & bit and vk not in codes:
+                    codes.append(vk)
+            codes.append(found & 0xFF)
+        return tuple(codes)
+
+    def key(self, code: KeyCode, down: bool) -> None:
+        flags = (_Key.EXTENDED if code in _EXTENDED else 0) | (0 if down else _Key.UP)
+        _send(_keyboard(code, user32.MapVirtualKeyW(code, 0), flags))
+
+    def type_text(self, text: str) -> None:
+        encoded = text.encode("utf-16-le")
+        units = [int.from_bytes(encoded[i : i + 2], "little") for i in range(0, len(encoded), 2)]
+        _send(*(_keyboard(0, unit, _Key.UNICODE | up) for unit in units for up in (0, _Key.UP)))
+
+    def owns_point(self, x: int, y: int) -> bool:
+        return _is_own_window(user32.WindowFromPoint(wintypes.POINT(x, y)))
+
+    def owns_focus(self) -> bool:
+        return _is_own_window(user32.GetForegroundWindow())
+
+
+# Raw Input
+
+
+class _RAWINPUTHEADER(ctypes.Structure):
+    _fields_ = [
+        ("dwType", wintypes.DWORD),
+        ("dwSize", wintypes.DWORD),
+        ("hDevice", wintypes.HANDLE),
+        ("wParam", wintypes.WPARAM),
+    ]
+
+
+class _RAWMOUSE(ctypes.Structure):
+    _fields_ = [
+        ("usFlags", wintypes.USHORT),
+        ("ulButtons", wintypes.ULONG),
+        ("ulRawButtons", wintypes.ULONG),
+        ("lLastX", wintypes.LONG),
+        ("lLastY", wintypes.LONG),
+        ("ulExtraInformation", wintypes.ULONG),
+    ]
+
+
+class _RAWKEYBOARD(ctypes.Structure):
+    _fields_ = [
+        ("MakeCode", wintypes.USHORT),
+        ("Flags", wintypes.USHORT),
+        ("Reserved", wintypes.USHORT),
+        ("VKey", wintypes.USHORT),
+        ("Message", wintypes.UINT),
+        ("ExtraInformation", wintypes.ULONG),
+    ]
+
+
+class _RawUnion(ctypes.Union):
+    _fields_ = [("mouse", _RAWMOUSE), ("keyboard", _RAWKEYBOARD)]
+
+
+class _RAWINPUT(ctypes.Structure):
+    _fields_ = [("header", _RAWINPUTHEADER), ("data", _RawUnion)]
+
+
+class _RAWINPUTDEVICE(ctypes.Structure):
+    _fields_ = [
+        ("usUsagePage", wintypes.USHORT),
+        ("usUsage", wintypes.USHORT),
+        ("dwFlags", wintypes.DWORD),
+        ("hwndTarget", wintypes.HWND),
+    ]
+
+
+_WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+
+
+class _WNDCLASS(ctypes.Structure):
+    _fields_ = [
+        ("style", wintypes.UINT),
+        ("lpfnWndProc", _WNDPROC),
+        ("cbClsExtra", ctypes.c_int),
+        ("cbWndExtra", ctypes.c_int),
+        ("hInstance", wintypes.HINSTANCE),
+        ("hIcon", wintypes.HANDLE),
+        ("hCursor", wintypes.HANDLE),
+        ("hbrBackground", wintypes.HANDLE),
+        ("lpszMenuName", wintypes.LPCWSTR),
+        ("lpszClassName", wintypes.LPCWSTR),
+    ]
+
+
+user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.DefWindowProcW.restype = LRESULT
+user32.CreateWindowExW.restype = wintypes.HWND
+user32.CreateWindowExW.argtypes = [
+    wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+    ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+    wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID,
+]  # fmt: skip
+user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.DestroyWindow.argtypes = [wintypes.HWND]
+user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
+user32.GetRawInputData.argtypes = [
+    wintypes.LPARAM, wintypes.UINT, wintypes.LPVOID, ctypes.POINTER(wintypes.UINT), wintypes.UINT,
+]  # fmt: skip
+user32.GetRawInputData.restype = wintypes.UINT
+kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+
+HWND_MESSAGE = -3
+RID_INPUT = 0x1000_0003
+RIDEV_INPUTSINK = 0x0000_0100
+GENERIC_DESKTOP_PAGE = 1
+
+
+class _Usage(IntEnum):
+    MOUSE = 2
+    KEYBOARD = 6
+
+
+class _Message(IntEnum):
+    DESTROY = 0x0002
+    CLOSE = 0x0010
+    INPUT = 0x00FF
+    HOTKEY = 0x0312
+
+
+class _HotKey(IntFlag):
+    ALT = 0x0001
+    CONTROL = 0x0002
+    NO_REPEAT = 0x4000
+
+
+class _RawButton(IntFlag):
+    """The low half of RAWMOUSE.ulButtons."""
+
+    LEFT_DOWN = 0x0001
+    LEFT_UP = 0x0002
+    RIGHT_DOWN = 0x0004
+    RIGHT_UP = 0x0008
+    MIDDLE_DOWN = 0x0010
+    MIDDLE_UP = 0x0020
+    BACK_DOWN = 0x0040
+    BACK_UP = 0x0080
+    FORWARD_DOWN = 0x0100
+    FORWARD_UP = 0x0200
+    WHEEL = 0x0400
+    HWHEEL = 0x0800
+
+    ANY_DOWN = LEFT_DOWN | RIGHT_DOWN | MIDDLE_DOWN | BACK_DOWN | FORWARD_DOWN
+    ANY_UP = LEFT_UP | RIGHT_UP | MIDDLE_UP | BACK_UP | FORWARD_UP
+    ANY_WHEEL = WHEEL | HWHEEL
+
+
+class WindowsActivityMonitor:
+    """A hidden window on its own thread. Ctrl+Alt+Backspace stops the model from anywhere."""
+
+    def __init__(self) -> None:
+        self._window: int | None = None
+        self._ready = threading.Event()
+        self._error: OSError | None = None
+        self._thread: threading.Thread | None = None
+
+    def start(self, on_action: OnUserAction, on_stop: OnStop) -> None:
+        self._thread = threading.Thread(
+            target=self._run, args=(on_action, on_stop), name="activity", daemon=True
+        )
+        self._thread.start()
+        self._ready.wait()
+        if self._error is not None:
+            raise InputError("cannot watch for user input") from self._error
+
+    def close(self) -> None:
+        if self._window is not None:
+            user32.PostMessageW(self._window, _Message.CLOSE, 0, 0)
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+
+    def _run(self, on_action: OnUserAction, on_stop: OnStop) -> None:
+        def handle(window: int, message: int, wparam: int, lparam: int) -> int:
+            if message == _Message.INPUT:
+                for action in _read_raw_input(lparam):
+                    on_action(action)
+            elif message == _Message.HOTKEY:
+                on_stop()
+            elif message == _Message.DESTROY:
+                user32.PostQuitMessage(0)
+            return int(user32.DefWindowProcW(window, message, wparam, lparam))
+
+        procedure = _WNDPROC(handle)
+        try:
+            self._window = self._create_window(procedure)
+        except OSError as error:
+            self._error = error
+            return
+        finally:
+            self._ready.set()
+        message = wintypes.MSG()
+        while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
+            user32.DispatchMessageW(ctypes.byref(message))
+
+    def _create_window(self, procedure: Any) -> int:
+        instance = kernel32.GetModuleHandleW(None)
+        name = f"OpenSkydiveActivity{id(self)}"
+        window_class = _WNDCLASS(lpfnWndProc=procedure, hInstance=instance, lpszClassName=name)
+        if not user32.RegisterClassW(ctypes.byref(window_class)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        window = user32.CreateWindowExW(0, name, name, 0, 0, 0, 0, 0, HWND_MESSAGE, None, instance, None)
+        if not window:
+            raise ctypes.WinError(ctypes.get_last_error())
+        devices = (_RAWINPUTDEVICE * len(_Usage))(
+            *(_RAWINPUTDEVICE(GENERIC_DESKTOP_PAGE, usage, RIDEV_INPUTSINK, window) for usage in _Usage)
+        )
+        if not user32.RegisterRawInputDevices(devices, len(_Usage), ctypes.sizeof(_RAWINPUTDEVICE)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if not user32.RegisterHotKey(window, 1, _HotKey.CONTROL | _HotKey.ALT | _HotKey.NO_REPEAT, Vk.BACK):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return int(window)
+
+
+def _read_raw_input(handle: int) -> list[UserAction]:
+    raw = _RAWINPUT()
+    size = wintypes.UINT(ctypes.sizeof(raw))
+    header = ctypes.sizeof(_RAWINPUTHEADER)
+    if user32.GetRawInputData(handle, RID_INPUT, ctypes.byref(raw), ctypes.byref(size), header) in (
+        0,
+        0xFFFF_FFFF,
+    ):
+        return []
+    if raw.header.dwType == _InputType.KEYBOARD:
+        return [] if raw.data.keyboard.ExtraInformation == EVENT_TAG else [UserAction.KEY]
+    if raw.header.dwType != _InputType.MOUSE or raw.data.mouse.ulExtraInformation == EVENT_TAG:
+        return []
+    mouse = raw.data.mouse
+    flags = mouse.ulButtons & 0xFFFF
+    actions = [UserAction.POINTER_BUTTON] * (flags & _RawButton.ANY_DOWN).bit_count()
+    actions += [UserAction.POINTER_RELEASE] * (flags & _RawButton.ANY_UP).bit_count()
+    if flags & _RawButton.ANY_WHEEL:
+        actions.append(UserAction.WHEEL)
+    if mouse.lLastX or mouse.lLastY:
+        actions.append(UserAction.POINTER_MOVE)
+    return actions

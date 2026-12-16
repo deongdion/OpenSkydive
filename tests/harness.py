@@ -15,18 +15,18 @@ import numpy as np
 import pytest
 from aiohttp import web
 
-from openskydive_client.activity import UserAction, UserActivity
-from openskydive_client.capture import CapturedImage
-from openskydive_client.clock import now_us
-from openskydive_client.executor import InputSettings
-from openskydive_client.session import ClientSession, ConnectionSettings, ConnectionState
-from openskydive_client.video import VideoSettings
-from openskydive_protocol.commands import MouseButton
-from openskydive_protocol.geometry import ImageLimits, Rect
-from openskydive_protocol.keys import KeyChord
-from openskydive_protocol.messages import TurnOutcome
-from openskydive_server.app import Service, ServiceSettings
-from openskydive_server.model.base import (
+from openskydive.client.activity import UserAction, UserActivity
+from openskydive.client.capture import CapturedImage
+from openskydive.client.clock import now_us
+from openskydive.client.connection import ClientSession, ConnectionSettings, ConnectionState
+from openskydive.client.executor import InputSettings
+from openskydive.client.video import VideoSettings
+from openskydive.protocol.commands import MouseButton
+from openskydive.protocol.geometry import ImageLimits, Rect
+from openskydive.protocol.keys import KeyChord
+from openskydive.protocol.messages import TurnOutcome
+from openskydive.server.app import Service, ServiceSettings
+from openskydive.server.model.base import (
     Action,
     ActionResult,
     Guardian,
@@ -37,7 +37,7 @@ from openskydive_server.model.base import (
     Usage,
     Verdict,
 )
-from openskydive_server.store import Store
+from openskydive.server.store import Store
 
 TOKEN = "test-token"
 REGION = Rect(100, 50, 640, 360)

@@ -23,19 +23,19 @@ from pages import scrolling_pages
 sys.path.insert(0, str(Path(__file__).parents[1] / "tests"))
 from harness import FakeInput, RecordingView, ScriptedModel, says
 
-from openskydive_client.activity import UserActivity
-from openskydive_client.capture import CapturedImage, open_screen
-from openskydive_client.clock import now_us
-from openskydive_client.config import parse_settings
-from openskydive_client.session import ClientSession, ConnectionSettings
-from openskydive_client.video import VideoSettings
-from openskydive_protocol.commands import Wait
-from openskydive_protocol.geometry import Rect
-from openskydive_protocol.video import FrameMessage
-from openskydive_server.app import Service, ServiceSettings
-from openskydive_server.desktop import Desktop
-from openskydive_server.model.base import ActionResult, Perform, Reply, Step, StopKind, TakeScreenshot, Usage
-from openskydive_server.store import Store
+from openskydive.client.activity import UserActivity
+from openskydive.client.capture import CapturedImage, open_screen
+from openskydive.client.clock import now_us
+from openskydive.client.config import parse_settings
+from openskydive.client.connection import ClientSession, ConnectionSettings
+from openskydive.client.video import VideoSettings
+from openskydive.protocol.commands import Wait
+from openskydive.protocol.geometry import Rect
+from openskydive.protocol.video import FrameMessage
+from openskydive.server.app import Service, ServiceSettings
+from openskydive.server.model.base import ActionResult, Perform, Reply, Step, StopKind, TakeScreenshot, Usage
+from openskydive.server.remote import RemoteDesktop
+from openskydive.server.store import Store
 
 SECONDS = 8
 ROUNDS = 30
@@ -89,13 +89,13 @@ def report(name: str, values: list[float]) -> None:
 
 async def run(width: int, height: int, fps: int, real: bool) -> None:
     probe, delays = Probe(), []
-    original = Desktop.received_frame
+    original = RemoteDesktop.received_frame
 
-    async def received(self: Desktop, message: FrameMessage) -> None:
+    async def received(self: RemoteDesktop, message: FrameMessage) -> None:
         await original(self, message)
         delays.append((now_us() - message.captured_at_us) / 1e3)
 
-    Desktop.received_frame = received  # type: ignore[method-assign]
+    RemoteDesktop.received_frame = received  # type: ignore[method-assign]
     model = ScriptedModel([probe.step] * 100_000)  # type: ignore[list-item]
     with tempfile.TemporaryDirectory() as folder:
         store = Store(Path(folder) / "record.sqlite3")
@@ -127,7 +127,7 @@ async def run(width: int, height: int, fps: int, real: bool) -> None:
         await asyncio.gather(running, return_exceptions=True)
         await runner.cleanup()
         store.close()
-    Desktop.received_frame = original  # type: ignore[method-assign]
+    RemoteDesktop.received_frame = original  # type: ignore[method-assign]
     print(f"{'real screen' if real else f'{width}x{height} scrolling text'}, {fps} fps")
     rate = len(delays) / wall
     print(f"  arrived     {rate:.1f} pictures/s, CPU {cpu / wall:.0%} of one core (client + server)")

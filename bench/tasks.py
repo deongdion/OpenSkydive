@@ -25,25 +25,25 @@ from PIL import Image, ImageDraw, ImageFont
 sys.path.insert(0, str(Path(__file__).parents[1] / "tests"))
 from harness import RecordingView
 
-from openskydive_client.activity import UserActivity
-from openskydive_client.capture import CapturedImage
-from openskydive_client.clock import now_us
-from openskydive_client.config import parse_settings as client_settings
-from openskydive_client.session import ClientSession, ConnectionSettings
-from openskydive_protocol.commands import MouseButton
-from openskydive_protocol.geometry import Rect
-from openskydive_protocol.keys import KeyChord, Modifier, NamedKey
-from openskydive_protocol.messages import TurnOutcome
-from openskydive_server.__main__ import ApiKind
-from openskydive_server.app import Service, ServiceSettings
-from openskydive_server.model.claude import (
+from openskydive.client.activity import UserActivity
+from openskydive.client.capture import CapturedImage
+from openskydive.client.clock import now_us
+from openskydive.client.config import parse_settings as client_settings
+from openskydive.client.connection import ClientSession, ConnectionSettings
+from openskydive.protocol.commands import MouseButton
+from openskydive.protocol.geometry import Rect
+from openskydive.protocol.keys import KeyChord, Modifier, NamedKey
+from openskydive.protocol.messages import TurnOutcome
+from openskydive.server.__main__ import ApiKind
+from openskydive.server.app import Service, ServiceSettings
+from openskydive.server.model.claude import (
     ClaudeGuardian,
     ClaudeModel,
     ClaudeSettings,
     Effort,
 )
-from openskydive_server.model.compatible import CompatibleGuardian, CompatibleModel
-from openskydive_server.store import EventKind, Store
+from openskydive.server.model.compatible import CompatibleGuardian, CompatibleModel
+from openskydive.server.store import EventKind, Store
 
 WIDTH, HEIGHT = 1280, 720
 ROW, VISIBLE_ROWS = 34, 8

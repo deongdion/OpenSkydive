@@ -9,7 +9,7 @@ dependencies = ["openskydive-protocol", "openskydive-client", "openskydive-serve
 package = false
 
 [tool.uv.workspace]
-members = ["shared", "client", "server"]
+members = ["protocol", "client", "server"]
 
 [tool.uv.sources]
 openskydive-protocol = { workspace = true }
@@ -22,8 +22,11 @@ dev = ["pytest>=8", "pytest-asyncio>=1", "ruff>=0.8", "mypy>=1.13"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-testpaths = ["shared/tests", "client/tests", "server/tests", "tests"]
+testpaths = ["protocol/tests", "client/tests", "server/tests", "tests"]
 addopts = "--import-mode=importlib"
+# Test files are named after what they test, without a `test_` prefix. `apps/` holds programs, not tests.
+python_files = ["*.py"]
+norecursedirs = ["apps"]
 pythonpath = ["tests"]
 markers = ["desktop: injects real mouse and keyboard input; only runs when OPENSKYDIVE_DESKTOP_TESTS=1"]
 
@@ -32,7 +35,7 @@ line-length = 110
 target-version = "py311"
 
 [tool.ruff.lint.isort]
-known-first-party = ["openskydive_protocol", "openskydive_client", "openskydive_server"]
+known-first-party = ["openskydive"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
@@ -40,7 +43,9 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 [tool.mypy]
 python_version = "3.11"
 strict = true
-packages = ["openskydive_protocol", "openskydive_client", "openskydive_server"]
+explicit_package_bases = true
+mypy_path = ["protocol", "client", "server"]
+packages = ["openskydive.protocol", "openskydive.client", "openskydive.server"]
 
 [[tool.mypy.overrides]]
 module = ["Quartz", "AppKit"]

@@ -23,11 +23,11 @@ from aiohttp import web
 sys.path.insert(0, str(Path(__file__).parents[1] / "tests"))
 from harness import FakeInput, FakeScreen, RecordingView, ScriptedModel, acts, says
 
-from openskydive_client.activity import UserAction, UserActivity
-from openskydive_client.executor import InputSettings
-from openskydive_client.session import ClientSession, ConnectionSettings, ConnectionState
-from openskydive_client.video import VideoSettings
-from openskydive_protocol.commands import (
+from openskydive.client.activity import UserAction, UserActivity
+from openskydive.client.connection import ClientSession, ConnectionSettings, ConnectionState
+from openskydive.client.executor import InputSettings
+from openskydive.client.video import VideoSettings
+from openskydive.protocol.commands import (
     ButtonDown,
     ButtonUp,
     Click,
@@ -38,8 +38,8 @@ from openskydive_protocol.commands import (
     Scroll,
     TypeText,
 )
-from openskydive_server.app import Service, ServiceSettings
-from openskydive_server.model.base import (
+from openskydive.server.app import Service, ServiceSettings
+from openskydive.server.model.base import (
     ActionResult,
     Perform,
     Reply,
@@ -47,7 +47,7 @@ from openskydive_server.model.base import (
     TakeScreenshot,
     ZoomIn,
 )
-from openskydive_server.store import Store
+from openskydive.server.store import Store
 
 
 def random_reply(dice: random.Random, results: list[ActionResult]) -> Reply:
