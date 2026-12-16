@@ -544,3 +544,8 @@ async def test_a_target_that_cannot_be_found_is_reported_to_the_model(api: FakeA
     conversation.add_results([ActionResult("s", png=_blank_png(100, 100))])
     (missing,) = (await conversation.respond(lambda _: None)).actions
     assert isinstance(missing, InvalidAction) and "could not find" in missing.problem
+
+
+def test_an_unknown_tool_is_answered_with_the_real_names() -> None:
+    action = translate("id", "click", {"coordinate": [1, 2]})
+    assert isinstance(action, InvalidAction) and "left_click" in action.problem

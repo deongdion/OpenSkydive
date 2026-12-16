@@ -344,7 +344,8 @@ def translate(call_id: str, name: str, value: object) -> Action:
     try:
         member = Member(name)
     except ValueError:
-        return InvalidAction(call_id, f"there is no tool named {name!r}")
+        names = ", ".join(member.value for member in Member)
+        return InvalidAction(call_id, f"there is no tool named {name!r}; the tools are: {names}")
     try:
         if member is Member.SCREENSHOT:
             return TakeScreenshot(call_id)
