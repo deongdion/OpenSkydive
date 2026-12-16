@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import os
 import secrets
+import sys
 import threading
 from ctypes import wintypes
 from enum import IntEnum, IntFlag
@@ -15,6 +16,9 @@ from openskydive.protocol.keys import KeyChord, Modifier, NamedKey
 
 from ..activity import UserAction
 from .base import InputError, KeyCode, OnStop, OnUserAction, UnmappedKeyError
+
+# Windows only. This also tells type checkers on other systems to skip the rest.
+assert sys.platform == "win32"
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)

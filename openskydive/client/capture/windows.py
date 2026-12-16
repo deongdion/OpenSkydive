@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import gc
 import itertools
+import sys
 import uuid
 from collections.abc import Iterator
 from ctypes import wintypes
@@ -19,6 +20,9 @@ from openskydive.protocol.geometry import Rect
 
 from ..clock import now_us
 from .base import CapturedImage, CaptureError
+
+# Windows only. This also tells type checkers on other systems to skip the rest.
+assert sys.platform == "win32"
 
 _IID_IDXGIFACTORY1 = uuid.UUID("770aae78-f26f-4dba-a829-253c83d1b387").bytes_le
 
