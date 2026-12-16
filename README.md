@@ -70,6 +70,15 @@ export ANTHROPIC_API_KEY=...
 uv run openskydive server --api compatible --model <model>
 ```
 
+Two options adapt the server to such a model:
+
+| Option | Use |
+|---|---|
+| `--max-tokens N` | Keep the longest reply below the context length the model is served with. |
+| `--coordinates thousandths` | For models that write positions as thousandths of the screenshot (0 to 1000), as Qwen-VL-style models do. |
+
+A self-hosted model works the same way: vLLM serves the Anthropic Messages API at `/v1/messages`. Measured with NVIDIA Nemotron 3 Nano Omni (FP8, vLLM 0.20, one 48 GB GPU) on the five simulated tasks, three runs each: 0 of 15 succeeded without the safety check and 1 of 15 with it, against 15 of 15 for Claude Opus 5.5 and Sonnet 5.5. The model locates buttons well when asked directly, but in a task it often wrote its actions as text instead of tool calls, guessed tool names, mixed coordinate scales, or reported success without acting.
+
 A proxy that forwards to Claude itself keeps the full computer-use tool: leave out `--api compatible`. If the proxy adds its own prompt-caching marks, the API refuses requests with more than four; start the server with `--caching off` so it adds none.
 
 ### Speaking requests
