@@ -426,7 +426,7 @@ async def test_stop_while_the_reply_is_being_recorded_still_answers_every_call(s
     held = asyncio.Event()
 
     async def slow(session_id: str, kind: EventKind, body: object) -> None:
-        if kind is EventKind.REPLY and system.model.results:
+        if kind is EventKind.REPLY and any(a.call_id == "a" for a in body.actions):  # type: ignore[attr-defined]
             held.set()
             await asyncio.sleep(30)
         await store_event(session_id, kind, body)
@@ -454,8 +454,29 @@ async def test_without_a_guardian_a_reply_goes_out_as_one_batch(start, monkeypat
         return await run(steps, seen, revision)
 
     monkeypatch.setattr(desktop, "run", counted)
+    system.model.trickle = False  # all four calls arrive together
     assert await system.ask("go") is TurnOutcome.COMPLETED
     assert batches == [4]
+
+
+async def test_a_call_runs_while_the_model_is_still_writing_the_reply(start, monkeypatch) -> None:
+    clicks = acts(do("a", Click(at=Point(x=10, y=10))), do("b", Click(at=Point(x=20, y=20))))
+    system = await start(LOOK, clicks, says("ok"))
+    writing = asyncio.Event()
+    system.model.held_after_first_call = writing
+
+    def pressed_at() -> list[object]:
+        return [event[3] for event in system.input.events if event[0] == "down"]
+
+    system.client.request("go")
+    async with asyncio.timeout(5):
+        while not pressed_at():
+            await asyncio.sleep(0.01)
+    await asyncio.sleep(0.2)
+    assert len(pressed_at()) == 1  # the first click ran; the second is still being written
+    writing.set()
+    assert await system.outcome() is TurnOutcome.COMPLETED
+    assert [result.call_id for result in system.model.results[-1]] == ["a", "b"]
 
 
 def test_an_approval_ends_with_a_new_request() -> None:

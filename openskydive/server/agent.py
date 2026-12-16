@@ -106,18 +106,16 @@ def _positions(steps: tuple[Step, ...], cursor: Point | None) -> list[Point]:
     return points
 
 
-def _segments(actions: tuple[Action, ...]) -> list[tuple[Action, ...]]:
-    """Split so that each part ends at a step that can change something.
+def _changes_state(action: Action) -> bool:
+    return isinstance(action, Perform) and action.step.command.can_change_state
 
-    The guardian then judges every such step on the screen as it is right before it: the step before may
-    have opened a dialog that is not on the earlier screenshot.
-    """
-    parts: list[list[Action]] = [[]]
-    for action in actions:
-        parts[-1].append(action)
-        if isinstance(action, Perform) and action.step.command.can_change_state:
-            parts.append([])
-    return [tuple(part) for part in parts if part]
+
+async def _finished_reply(answering: asyncio.Task[Reply]) -> Reply | None:
+    """The reply, if it arrived before the task was cancelled."""
+    try:
+        return await answering
+    except BaseException:
+        return None
 
 
 class Agent:
@@ -190,14 +188,13 @@ class Agent:
     async def _turn(self) -> TurnOutcome:
         for _ in range(self._step_limit):
             self._take_requests()
-            reply = await self._conversation.respond(lambda note: self._hooks.say(note, False))
+            reply, declined = await self._exchange()
             if reply.stop is StopKind.ACTIONS:
                 if reply.text:
                     self._hooks.say(reply.text, False)
-                if not await self._act(reply):
+                if declined:
                     return TurnOutcome.DECLINED
                 continue
-            await self._hooks.record(EventKind.REPLY, reply)
             match reply.stop:
                 case StopKind.REFUSED:
                     self._trust("(the model declined the request above)")
@@ -212,38 +209,95 @@ class Agent:
                         return TurnOutcome.COMPLETED
         return TurnOutcome.STEP_LIMIT
 
-    async def _act(self, reply: Reply) -> bool:
-        """Answer every action of the reply, whatever happens. Returns False if the person declined.
+    async def _exchange(self) -> tuple[Reply, bool]:
+        """Get a reply and run its calls as they arrive. Returns it, and whether the person declined.
 
-        The history already holds the reply's calls, so from here on each must get its result, or every
-        later request is rejected; that is why recording the reply happens in here too.
+        Every call of a reply that ends as `ACTIONS` gets its result, whatever happens: the history holds
+        the calls, and a call without a result makes every later request fail.
         """
+        arrived: asyncio.Queue[Action | None] = asyncio.Queue()
+        answering = asyncio.create_task(
+            self._conversation.respond(lambda note: self._hooks.say(note, False), arrived.put_nowait)
+        )
+        answering.add_done_callback(lambda _: arrived.put_nowait(None))
+        received: list[Action] = []
         results: list[ActionResult] = []
         rest = _STOPPED
         try:
-            await self._hooks.record(EventKind.REPLY, reply)
-            # Without a guardian there is nothing to judge, and one batch saves round trips.
-            segments = _segments(reply.actions) if self._guardian is not None else [reply.actions]
-            for segment in segments:
-                done = tuple(a.step for a in reply.actions[: len(results)] if isinstance(a, Perform))
-                if not await self._approved(segment, done):
-                    rest = _DECLINED
-                    return False
-                if not await self._run(segment, results):
-                    break
-            rest = _NOT_EXECUTED
-            return True
-        except asyncio.CancelledError:
-            rest = _STOPPED
+            rest = await self._run_as_they_come(arrived, received, results)
+            reply = await answering
+        except BaseException as error:
+            answering.cancel()
+            rest = _FAILED.format(type(error).__name__) if isinstance(error, Exception) else _STOPPED
+            finished = await _finished_reply(answering)
+            if finished is not None and finished.stop is StopKind.ACTIONS:
+                self._answer(finished, results, rest)
+            else:
+                self._note_unknown_steps(results)
             raise
-        except Exception as error:
-            rest = _FAILED.format(type(error).__name__)
-            raise
-        finally:
-            answered = {result.call_id for result in results}
-            missing = [a for a in reply.actions if a.call_id not in answered]
-            results += [ActionResult(a.call_id, rest, failed=True) for a in missing]
-            self._conversation.add_results(results)
+        # Answer before recording: the record may wait, and a stop then must not leave calls unanswered.
+        if reply.stop is StopKind.ACTIONS:
+            self._answer(reply, results, rest)
+        else:
+            self._note_unknown_steps(results)
+        await self._hooks.record(EventKind.REPLY, reply)
+        return reply, rest == _DECLINED
+
+    async def _run_as_they_come(
+        self, arrived: asyncio.Queue[Action | None], received: list[Action], results: list[ActionResult]
+    ) -> str:
+        """Returns what to answer for the calls that were not run, if any."""
+        pending: list[Action] = []
+        rest = _NOT_EXECUTED
+        stopped = False
+
+        async def run_pending() -> None:
+            nonlocal rest, stopped
+            segment = tuple(pending)
+            pending.clear()
+            done = tuple(a.step for a in received[: len(results)] if isinstance(a, Perform))
+            if not await self._approved(segment, done):
+                rest, stopped = _DECLINED, True
+            elif not await self._run(segment, results):
+                stopped = True
+
+        while (action := await arrived.get()) is not None:
+            received.append(action)
+            if stopped:
+                continue
+            pending.append(action)
+            if self._guardian is None:
+                # Nothing to judge: take what else has arrived, so neighbouring commands go out together.
+                while not arrived.empty():
+                    more = arrived.get_nowait()
+                    if more is None:
+                        arrived.put_nowait(None)  # the end, for the loop above
+                        break
+                    received.append(more)
+                    pending.append(more)
+                await run_pending()
+            elif _changes_state(action):
+                # The guardian judges each such step on the screen as it is right before it: the step
+                # before may have opened a dialog.
+                await run_pending()
+        if pending and not stopped:
+            await run_pending()
+        return rest
+
+    def _answer(self, reply: Reply, results: list[ActionResult], rest: str) -> None:
+        answered = {result.call_id for result in results}
+        missing = [
+            ActionResult(a.call_id, rest, failed=True) for a in reply.actions if a.call_id not in answered
+        ]
+        self._conversation.add_results([*results, *missing])
+
+    def _note_unknown_steps(self, results: list[ActionResult]) -> None:
+        """The reply did not make it into the history, so tell the model what of it already ran."""
+        if results:
+            self._conversation.add_request(
+                f"[{len(results)} computer action(s) from your last, unfinished reply already ran. "
+                "Take a screenshot before going on.]"
+            )
 
     async def _approved(self, actions: tuple[Action, ...], done: tuple[Step, ...]) -> bool:
         steps = tuple(a.step for a in actions if isinstance(a, Perform))

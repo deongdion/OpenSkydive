@@ -95,6 +95,7 @@ class ModelError(RuntimeError):
 
 
 OnProgress = Callable[[str], None]
+OnAction = Callable[["Action"], None]
 
 
 class Conversation(Protocol):
@@ -110,8 +111,13 @@ class Conversation(Protocol):
         """Exactly one result for every action of the last reply."""
         ...
 
-    async def respond(self, on_progress: OnProgress) -> Reply:
-        """Ask for the next reply. If this is cancelled or fails, the history stays as it was."""
+    async def respond(self, on_progress: OnProgress, on_action: OnAction | None = None) -> Reply:
+        """Ask for the next reply. If this is cancelled or fails, the history stays as it was.
+
+        `on_action` gets each call as soon as it is complete, while the model is still writing the rest,
+        so it can run early. The reply lists the same calls again; if the reply is not `ACTIONS` in the
+        end, the history does not hold them, and the model does not know that any of them ran.
+        """
         ...
 
 

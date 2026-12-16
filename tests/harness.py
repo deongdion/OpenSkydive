@@ -30,6 +30,7 @@ from openskydive.server.model.base import (
     Action,
     ActionResult,
     Guardian,
+    OnAction,
     OnProgress,
     Reply,
     SafetyQuestion,
@@ -142,6 +143,10 @@ class ScriptedModel:
     )
     gate: asyncio.Event | None = None
     stops: int = 0
+    trickle: bool = True
+    """Hand over the calls one at a time, as a streamed reply does, instead of all at once."""
+    held_after_first_call: asyncio.Event | None = None
+    """When set, the rest of a reply with several calls waits for it, as if the model were still writing."""
 
     def new_conversation(self, platform: Platform) -> ScriptedModel:
         return self
@@ -155,11 +160,19 @@ class ScriptedModel:
     def add_results(self, results: list[ActionResult]) -> None:
         self.results.append(results)
 
-    async def respond(self, on_progress: OnProgress) -> Reply:
+    async def respond(self, on_progress: OnProgress, on_action: OnAction | None = None) -> Reply:
         if self.gate is not None:
             await self.gate.wait()
         step = self.script.pop(0)
-        return step(self.results[-1] if self.results else []) if callable(step) else step
+        reply = step(self.results[-1] if self.results else []) if callable(step) else step
+        if on_action is not None:
+            for index, action in enumerate(reply.actions):
+                on_action(action)
+                if index == 0 and len(reply.actions) > 1 and self.held_after_first_call is not None:
+                    await self.held_after_first_call.wait()
+                if self.trickle:
+                    await asyncio.sleep(0)
+        return reply
 
 
 @dataclass

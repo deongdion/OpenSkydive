@@ -31,6 +31,7 @@ from .base import (
     ActionResult,
     Conversation,
     ModelError,
+    OnAction,
     OnProgress,
     Reply,
     SafetyQuestion,
@@ -209,7 +210,7 @@ class ClaudeConversation:
             # Its summary replaces everything before it.
             del self._history[:-1]
 
-    async def respond(self, on_progress: OnProgress) -> Reply:
+    async def respond(self, on_progress: OnProgress, on_action: OnAction | None = None) -> Reply:
         turn: BetaMessageParam = {"role": "user", "content": [*self._results, *self._requests]}
         with model_errors():
             async with self._stream([*self._history, turn]) as stream:
@@ -218,6 +219,8 @@ class ClaudeConversation:
                         block = event.content_block
                         if block.type == "thinking":
                             self._report_thinking(block.thinking, on_progress)
+                        elif block.type == "tool_use" and on_action is not None:
+                            on_action(translate(block.id, block.name, block.input))
                 message = await stream.get_final_message()
         stop = _STOP_KINDS.get(message.stop_reason or "", StopKind.TRUNCATED)
         text = "\n".join(b.text for b in message.content if b.type == "text").strip()
