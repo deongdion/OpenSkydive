@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import contextlib
 import ipaddress
+import json
 import logging
 import os
 import secrets
@@ -59,6 +60,16 @@ class Settings:
     scale: CoordinateScale
 
 
+def _json_object(text: str) -> dict[str, object]:
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise argparse.ArgumentTypeError(f"not JSON: {error}") from None
+    if not isinstance(value, dict):
+        raise argparse.ArgumentTypeError("must be a JSON object")
+    return value
+
+
 def parse_settings(arguments: list[str] | None = None) -> Settings:
     parser = argparse.ArgumentParser(prog="openskydive server", description="Runs the model for clients.")
     parser.add_argument("--host", default="127.0.0.1", help="put a TLS proxy in front of anything else")
@@ -89,6 +100,13 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
         help="how the model writes positions, with --api compatible: thousandths for Qwen-VL-like models",
     )
     parser.add_argument(
+        "--request-options",
+        type=_json_object,
+        default={},
+        help="JSON object added to every request with --api compatible, such as a served model's sampling "
+        'settings: \'{"temperature": 0.2, "chat_template_kwargs": {"enable_thinking": false}}\'',
+    )
+    parser.add_argument(
         "--max-tokens",
         type=int,
         default=OPERATOR_MAX_TOKENS,
@@ -113,6 +131,8 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
 
     if options.max_tokens < 1:
         parser.error("--max-tokens must be at least 1")
+    if options.request_options and options.api is not ApiKind.COMPATIBLE:
+        parser.error("--request-options is for --api compatible")
     if options.coordinates is not CoordinateScale.PIXELS and options.api is not ApiKind.COMPATIBLE:
         parser.error("--coordinates is for --api compatible; Claude writes pixels")
     if options.model is None and options.api is ApiKind.COMPATIBLE:
@@ -127,7 +147,7 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
         database=options.data / "record.sqlite3",
         retention_days=options.retention_days,
         operator=ClaudeSettings(
-            model, options.effort, max_tokens=options.max_tokens, caching=options.caching
+            model, options.effort, options.max_tokens, options.caching, options.request_options
         ),
         guardian=None
         if options.no_guardian
@@ -136,6 +156,7 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
             Effort.LOW,
             max_tokens=min(GUARDIAN_MAX_TOKENS, options.max_tokens),
             caching=options.caching,
+            request_options=options.request_options,
         ),
         api=options.api,
         service=ServiceSettings(

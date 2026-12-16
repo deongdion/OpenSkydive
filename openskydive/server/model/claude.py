@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import base64
 import html
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import AbstractAsyncContextManager, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from importlib import resources
 
@@ -80,6 +80,8 @@ class ClaudeSettings:
     effort: Effort
     max_tokens: int
     caching: Caching = Caching.ON
+    request_options: Mapping[str, object] = field(default_factory=dict)
+    """Extra request fields for `--api compatible`, such as a served model's sampling settings."""
 
 
 class Prompt(StrEnum):

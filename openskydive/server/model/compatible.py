@@ -126,6 +126,7 @@ class CompatibleConversation(ClaudeConversation):
             system=self._system,
             messages=messages,
             tools=_TOOLS,
+            extra_body=dict(self._settings.request_options),
         )
 
     def _report_thinking(self, thinking: str, on_progress: OnProgress) -> None:
@@ -207,5 +208,6 @@ class CompatibleGuardian(ClaudeGuardian):
                 messages=[self._question(question)],
                 tools=[_VERDICT_TOOL],
                 tool_choice={"type": "tool", "name": _VERDICT_TOOL["name"]},
+                extra_body=dict(self._settings.request_options),
             ) as stream:
                 return await stream.get_final_message()

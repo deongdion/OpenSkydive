@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import sys
 import tempfile
@@ -297,6 +298,7 @@ async def run(
     caching: Caching,
     max_tokens: int,
     scale: CoordinateScale,
+    request_options: dict[str, object],
     checked: bool,
     trace: bool,
     viewer: Viewer | None,
@@ -305,13 +307,14 @@ async def run(
     task.prepare(app)
     claude = anthropic.AsyncAnthropic()
     compatible = api is ApiKind.COMPATIBLE
-    operating = ClaudeSettings(model, Effort.MEDIUM, max_tokens, caching)
+    operating = ClaudeSettings(model, Effort.MEDIUM, max_tokens, caching, request_options)
     operator = CompatibleModel(claude, operating, scale) if compatible else ClaudeModel(claude, operating)
     guardian = (
         None
         if not checked
         else (CompatibleGuardian if compatible else ClaudeGuardian)(
-            claude, ClaudeSettings(model, Effort.LOW, min(GUARDIAN_MAX_TOKENS, max_tokens), caching)
+            claude,
+            ClaudeSettings(model, Effort.LOW, min(GUARDIAN_MAX_TOKENS, max_tokens), caching, request_options),
         )
     )
     defaults, view, asked = client_settings([]), RecordingView(), 0
@@ -389,6 +392,7 @@ async def main() -> None:
     parser.add_argument("--model", default="claude-opus-5-5")
     parser.add_argument("--caching", type=Caching, choices=list(Caching), default=Caching.ON)
     parser.add_argument("--max-tokens", type=int, default=OPERATOR_MAX_TOKENS)
+    parser.add_argument("--request-options", type=json.loads, default={})
     parser.add_argument(
         "--coordinates", type=CoordinateScale, choices=list(CoordinateScale), default=CoordinateScale.PIXELS
     )
@@ -414,6 +418,7 @@ async def main() -> None:
                 options.caching,
                 options.max_tokens,
                 options.coordinates,
+                options.request_options,
                 not options.no_guardian,
                 options.trace,
                 viewer,
