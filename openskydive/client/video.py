@@ -70,7 +70,7 @@ class _Encoder:
 
 def _same_picture(a: av.VideoFrame, b: av.VideoFrame) -> bool:
     return all(
-        np.array_equal(np.frombuffer(p, np.uint8), np.frombuffer(q, np.uint8))
+        np.array_equal(np.frombuffer(memoryview(p), np.uint8), np.frombuffer(memoryview(q), np.uint8))
         for p, q in zip(a.planes, b.planes, strict=True)
     )
 

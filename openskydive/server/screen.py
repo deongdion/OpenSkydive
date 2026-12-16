@@ -6,7 +6,6 @@ import asyncio
 import io
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import cast
 
 import av
 from av.video.codeccontext import VideoCodecContext
@@ -30,7 +29,8 @@ class _Picture:
 def _encode_png(image: av.VideoFrame) -> bytes:
     buffer = io.BytesIO()
     # The client sends BT.709 with limited range (see the client's video module).
-    picture = image.to_image(
+    # PyAV 18, the last for Python 3.11, has no type for `to_image`.
+    picture: Image.Image = image.to_image(  # type: ignore[no-untyped-call,unused-ignore]
         src_colorspace=Colorspace.ITU709, src_color_range=ColorRange.MPEG, dst_color_range=ColorRange.JPEG
     )
     picture.save(buffer, "PNG", compress_level=1)
@@ -137,9 +137,9 @@ class Screen:
             images = self._decoder.decode(av.Packet(message.payload))
         except av.FFmpegError:
             return None
-        if not images or (images[-1].width, images[-1].height) != (message.width, message.height):
+        if not images or not isinstance(frame := images[-1], av.VideoFrame):
             return None
-        return cast(av.VideoFrame, images[-1])
+        return frame if (frame.width, frame.height) == (message.width, message.height) else None
 
     async def screenshot(self, after_us: int, timeout: float) -> Screenshot:
         """The newest picture taken at or after `after_us`. Raises `TimeoutError`."""
