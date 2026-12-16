@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Annotated, Any, Final
 
-from pydantic import ConfigDict, Field, TypeAdapter, ValidationError, with_config
+from pydantic import BeforeValidator, ConfigDict, Field, TypeAdapter, ValidationError, with_config
 
 from openskydive.protocol.commands import (
     Annotate,
@@ -64,8 +64,14 @@ class ScrollDirection(StrEnum):
     RIGHT = "right"
 
 
-_Pair = tuple[Coordinate, Coordinate]
-_Region = tuple[Coordinate, Coordinate, Coordinate, Coordinate]
+def _whole(value: object) -> object:
+    """Some models write a pixel as 180.0 or 180.5. It is still a pixel; anything else is refused."""
+    return round(value) if isinstance(value, float) else value
+
+
+_Pixel = Annotated[Coordinate, BeforeValidator(_whole)]
+_Pair = tuple[_Pixel, _Pixel]
+_Region = tuple[_Pixel, _Pixel, _Pixel, _Pixel]
 _Seconds = Annotated[float, Field(ge=0, le=100)]
 
 

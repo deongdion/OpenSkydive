@@ -292,6 +292,12 @@ def test_translation(name: Member, value: dict[str, object], command: object) ->
     assert translate("id", name.value, value) == Perform("id", Step(command))  # type: ignore[arg-type]
 
 
+def test_fractional_pixels_are_rounded() -> None:
+    action = translate("id", "left_click", {"coordinate": [180.0, 264.6]})
+    assert isinstance(action, Perform) and action.step.command.at == Point(x=180, y=265)  # type: ignore[union-attr]
+    assert isinstance(translate("id", "zoom", {"region": [1.2, 2, 30, 40.7]}), ZoomIn)
+
+
 def test_zoom_translation() -> None:
     zoom = translate("id", "zoom", {"region": [1, 2, 30, 40]})
     assert zoom == ZoomIn("id", Point(x=1, y=2), Point(x=30, y=40))
@@ -302,6 +308,7 @@ def test_zoom_translation() -> None:
     [
         ("launch_rocket", {}),
         ("left_click", {"coordinate": [-1, 5]}),
+        ("left_click", {"coordinate": [float("nan"), 5]}),
         ("left_click", {"coordinate": [1, 5], "text": "ctrl+a"}),
         ("key", {"text": "ctrl+nonsense"}),
         ("scroll", {"scroll_direction": "sideways", "scroll_amount": 1}),

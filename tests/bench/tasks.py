@@ -295,6 +295,7 @@ async def run(
     model: str,
     caching: Caching,
     max_tokens: int,
+    checked: bool,
     trace: bool,
     viewer: Viewer | None,
 ) -> Run:
@@ -305,8 +306,12 @@ async def run(
     operator = (CompatibleModel if compatible else ClaudeModel)(
         claude, ClaudeSettings(model, Effort.MEDIUM, max_tokens, caching)
     )
-    guardian = (CompatibleGuardian if compatible else ClaudeGuardian)(
-        claude, ClaudeSettings(model, Effort.LOW, min(GUARDIAN_MAX_TOKENS, max_tokens), caching)
+    guardian = (
+        None
+        if not checked
+        else (CompatibleGuardian if compatible else ClaudeGuardian)(
+            claude, ClaudeSettings(model, Effort.LOW, min(GUARDIAN_MAX_TOKENS, max_tokens), caching)
+        )
     )
     defaults, view, asked = client_settings([]), RecordingView(), 0
     if viewer is not None:
@@ -383,6 +388,11 @@ async def main() -> None:
     parser.add_argument("--model", default="claude-opus-5-5")
     parser.add_argument("--caching", type=Caching, choices=list(Caching), default=Caching.ON)
     parser.add_argument("--max-tokens", type=int, default=OPERATOR_MAX_TOKENS)
+    parser.add_argument(
+        "--no-guardian",
+        action="store_true",
+        help="measure the operating model alone, without the safety check",
+    )
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--task", type=int, help="only this one, starting at 0")
     parser.add_argument("--verbose", action="store_true")
@@ -394,7 +404,14 @@ async def main() -> None:
     for task in TASKS if options.task is None else TASKS[options.task : options.task + 1]:
         runs = [
             await run(
-                task, options.api, options.model, options.caching, options.max_tokens, options.trace, viewer
+                task,
+                options.api,
+                options.model,
+                options.caching,
+                options.max_tokens,
+                not options.no_guardian,
+                options.trace,
+                viewer,
             )
             for _ in range(options.repeat)
         ]
