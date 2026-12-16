@@ -111,3 +111,25 @@ def test_the_privilege_of_a_process_can_be_read() -> None:
     level = win.integrity_level(os.getpid())
     assert level is not None and 0x2000 <= level <= 0x4000
     assert win.integrity_level(0) is None
+
+
+def test_a_key_release_is_not_the_person_acting() -> None:
+    from openskydive.client.activity import UserAction
+
+    assert win.key_actions(0, 0) == [UserAction.KEY]
+    assert win.key_actions(1, 0) == []  # RI_KEY_BREAK: released.
+    assert win.key_actions(0, win.EVENT_TAG) == []  # Sent by OpenSkydive itself.
+
+
+def test_the_window_below_is_one_the_person_could_use() -> None:
+    import tkinter as tk
+
+    root = tk.Tk()
+    try:
+        root.update()
+        own = int(root.wm_frame(), 16)
+        below = win._window_below(own)
+        if below is not None:
+            assert win._takes_focus(below) and not win._is_own_window(below)
+    finally:
+        root.destroy()

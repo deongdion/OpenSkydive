@@ -271,6 +271,38 @@ def _is_own_window(window: int | None) -> bool:
     return _process_of(window) == os.getpid()
 
 
+_GW_HWNDNEXT = 2
+_DWMWA_CLOAKED = 14
+dwmapi = ctypes.WinDLL("dwmapi")
+user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.GetWindow.restype = wintypes.HWND
+user32.IsWindowVisible.argtypes = [wintypes.HWND]
+user32.IsIconic.argtypes = [wintypes.HWND]
+dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+
+
+def _takes_focus(window: int) -> bool:
+    """A window the person could be working in: shown, not minimized, not a tool window, not hidden by
+    the shell (a suspended Store app's window is visible but cloaked)."""
+    if not user32.IsWindowVisible(window) or user32.IsIconic(window) or _is_own_window(window):
+        return False
+    if user32.GetWindowLongPtrW(window, _GWL_EXSTYLE) & _WS_EX_TOOLWINDOW:
+        return False
+    cloaked = wintypes.DWORD()
+    dwmapi.DwmGetWindowAttribute(window, _DWMWA_CLOAKED, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
+    return not cloaked.value
+
+
+def _window_below(window: int) -> int | None:
+    """The first window under `window` in the z-order that the person could be working in."""
+    below = user32.GetWindow(window, _GW_HWNDNEXT)
+    while below:
+        if _takes_focus(below):
+            return int(below)
+        below = user32.GetWindow(below, _GW_HWNDNEXT)
+    return None
+
+
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 _TOKEN_QUERY = 0x0008
 _TOKEN_INTEGRITY_LEVEL = 25
@@ -403,7 +435,12 @@ class WindowsInput:
 
     def restore_focus(self) -> None:
         # Allowed: this process has the foreground, the person having just clicked its window.
-        if self._focus is not None and user32.IsWindow(self._focus):
+        # With none remembered (the person has used only this window since it opened), the window
+        # under it: commands go to the desktop the person sees, not to OpenSkydive.
+        if self._focus is None or not user32.IsWindow(self._focus):
+            foreground = user32.GetForegroundWindow()
+            self._focus = _window_below(foreground) if foreground else None
+        if self._focus is not None:
             user32.SetForegroundWindow(self._focus)
 
     def refuses_point(self, x: int, y: int) -> bool:
@@ -611,6 +648,17 @@ class WindowsActivityMonitor:
         return int(window)
 
 
+_RI_KEY_BREAK = 0x01
+
+
+def key_actions(flags: int, extra_information: int) -> list[UserAction]:
+    """A key press is the person acting; its release is not. The Enter that sent a request is let go
+    after the model's first screenshot, and counting it would cancel the first command."""
+    if extra_information == EVENT_TAG or flags & _RI_KEY_BREAK:
+        return []
+    return [UserAction.KEY]
+
+
 def _read_raw_input(handle: int) -> list[UserAction]:
     raw = _RAWINPUT()
     size = wintypes.UINT(ctypes.sizeof(raw))
@@ -621,7 +669,7 @@ def _read_raw_input(handle: int) -> list[UserAction]:
     ):
         return []
     if raw.header.dwType == _InputType.KEYBOARD:
-        return [] if raw.data.keyboard.ExtraInformation == EVENT_TAG else [UserAction.KEY]
+        return key_actions(raw.data.keyboard.Flags, raw.data.keyboard.ExtraInformation)
     if raw.header.dwType != _InputType.MOUSE or raw.data.mouse.ulExtraInformation == EVENT_TAG:
         return []
     mouse = raw.data.mouse
