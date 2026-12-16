@@ -16,7 +16,7 @@ OpenSkydive is an independent project, not affiliated with OpenAI. It follows th
 
 ## Quick start
 
-Requirements: Python 3.11+, [uv](https://docs.astral.sh/uv/), and an Anthropic API key (usage is billed).
+Requirements: Python 3.11+, [uv](https://docs.astral.sh/uv/), and access to the Claude API (usage is billed).
 
 ```sh
 git clone https://github.com/deongdion/OpenSkydive
@@ -24,12 +24,14 @@ cd OpenSkydive
 uv sync
 ```
 
-Start the server. It prints an access token.
+Sign in to the Claude API, then start the server.
 
 ```sh
-export ANTHROPIC_API_KEY=...        # PowerShell: $env:ANTHROPIC_API_KEY = "..."
+ant auth login                      # or: export ANTHROPIC_API_KEY=...
 uv run openskydive server
 ```
+
+The server prints an access token. It makes a new one at every start unless `OPENSKYDIVE_TOKEN` is set.
 
 In another terminal, start the client with that token.
 
@@ -39,6 +41,8 @@ uv run openskydive client
 ```
 
 Type a request in the window, for example *"Open Notepad and write a shopping list"*.
+
+**Cost.** The default model is Claude Opus 5.5 at medium effort. Every step sends a screenshot, and the safety check makes one more call, at low effort, before each step that can change something. Use `--model` and `--guardian-model` to choose cheaper models, for example a smaller model for the safety check only.
 
 ## Usage
 
@@ -80,15 +84,18 @@ mouse, keyboard ←── WebSocket (JSON) ────────── comman
 - The screen is streamed only while a request is running.
 - Each command carries the frame the model saw. If you used the mouse or keyboard since then, or the screen changed, the client skips it and tells the model why.
 - If one command in a batch fails, the rest are skipped.
-- Long conversations are compacted so screenshots do not exceed the request size limit.
+- Long conversations are compacted by the API so screenshots do not exceed the request size limit. With `--api compatible`, older screenshots are dropped from the history instead.
 - If the connection drops, held keys and buttons are released. The task resumes if the client reconnects within two minutes.
 
 ## Security
 
-- **Safety check.** A separate model call reviews every action that can change the screen. It sees the current screen with the target positions marked. If it objects, you are asked to approve. Disable with `--no-guardian`. This is a model's judgement, not a guarantee.
+- **Safety check.** A separate model call reviews clicks, drags, key presses, typed text and scrolling with a modifier key, each on the screen as it is right before that step, with the target positions marked. Moving the pointer and plain scrolling are not reviewed. If the check objects, you are asked to approve; an approval holds until the current task ends. Disable with `--no-guardian`. This is a model's judgement, not a guarantee.
 - **Self-approval is blocked.** The model cannot operate the OpenSkydive window.
+- **The server controls the client.** The client carries out whatever the server sends. Run the client only against a server you trust, and keep the token secret: anyone with it can operate the desktop.
 - **Local by default.** The server listens on `127.0.0.1`, requires a token and rejects connections from web pages. To use it across machines, put it behind a TLS proxy; the client refuses plain `http` to remote hosts unless given `--allow-insecure`.
-- **Data.** Screenshots the model requests go to the model provider. The server stores requests, replies, commands and typed text, unencrypted, in `~/.openskydive/record.sqlite3` for 30 days (`--retention-days`). The screen itself is not stored.
+- **Data.** Screenshots the model requests go to the model provider. The server stores requests, replies, commands and typed text, unencrypted, in `~/.openskydive/record.sqlite3` for 30 days (`--retention-days`). On macOS and Linux only your user can read the file. The screen itself is not stored.
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Performance
 
@@ -130,6 +137,7 @@ On slower links quality is kept and the frame rate drops: a continuously scrolli
 - One display at a time (`--display`).
 - On Windows, apps running as administrator cannot be controlled.
 - macOS shortcuts assume a US keyboard layout; typing text works with any layout.
+- On macOS, while a password field has focus, the system hides key presses, so your typing may not interrupt the model there. The mouse still does.
 - No Linux support.
 - End-to-end runs with Claude models have not been benchmarked yet.
 
@@ -137,7 +145,7 @@ On slower links quality is kept and the frame rate drops: a continuously scrolli
 
 ```sh
 uv sync
-uv run ruff check . && uv run mypy && uv run pytest
+uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest
 ```
 
 | Path | Contents |
@@ -145,10 +153,13 @@ uv run ruff check . && uv run mypy && uv run pytest
 | `openskydive/client/` | Capture, encoding, input, user-input detection, window |
 | `openskydive/server/` | Sessions, decoding, model calls, safety check, record |
 | `openskydive/protocol/` | Message types shared by both sides |
-| `tests/` | Unit and end-to-end tests |
+| `tests/` | Unit tests, and integration tests that run client and server together |
+| `tests/apps/` | Small windows that the real mouse and keyboard tests type into |
 | `tests/bench/` | Benchmarks (slow; `tasks.py` calls a paid model) |
 
 Tests that move the real mouse and keyboard run only with `OPENSKYDIVE_DESKTOP_TESTS=1`. Run them on a machine nobody is using.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 ## Related
 
