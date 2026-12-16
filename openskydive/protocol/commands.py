@@ -140,7 +140,8 @@ class Scroll(_PointerCommand):
 
     @property
     def can_change_state(self) -> bool:
-        return False
+        # With a modifier the wheel zooms, switches tabs or changes values rather than moving the view.
+        return bool(self.modifiers)
 
 
 @wire

@@ -20,11 +20,14 @@ from openskydive.protocol.commands import (
     Point,
     PressKey,
     ReadCursor,
+    Scroll,
     TypeText,
     Wait,
 )
 from openskydive.protocol.geometry import Rect
+from openskydive.protocol.keys import Modifier
 from openskydive.protocol.messages import ErrorCode, TurnOutcome
+from openskydive.protocol.video import BinaryKind, FrameMessage
 from openskydive.server.model.base import InvalidAction, Perform, Step, TakeScreenshot, Verdict, ZoomIn
 from openskydive.server.remote import DesktopError
 from openskydive.server.store import EventKind
@@ -447,3 +450,33 @@ async def test_a_lost_desktop_is_not_reported_to_the_model_as_a_stop(start, monk
     [result] = system.model.results[-1]
     assert "stopped" not in result.text
     assert "DesktopError" in result.text
+
+
+async def test_scrolling_with_a_modifier_is_checked(start) -> None:
+    guardian = ScriptedGuardian([Verdict(True, "", "")])
+    zoom = Scroll(down=3, modifiers=(Modifier.CTRL,))
+    system = await start(LOOK, acts(do("a", Scroll(down=3)), do("b", zoom)), says("ok"), guardian=guardian)
+    assert await system.ask("go") is TurnOutcome.COMPLETED
+    [question] = guardian.questions
+    assert [step.command for step in question.steps] == [Scroll(down=3), zoom]
+
+
+async def test_pictures_beyond_the_limits_are_refused(start) -> None:
+    system = await start(LOOK, says("ok"))
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    huge = FrameMessage(BinaryKind.KEYFRAME, 1, 0, 60_000, 60_000, b"x").pack()
+    async with aiohttp.ClientSession() as http, http.ws_connect(system.url, headers=headers) as socket:
+        await socket.send_json({"type": "session.start", "platform": "other"})
+        assert (await socket.receive_json())["type"] == "session.created"
+        await socket.send_bytes(huge)
+        error = await socket.receive_json()
+    assert (error["code"], error["fatal"]) == ("invalid_message", True)
+
+
+async def test_health_says_nothing_about_sessions(start) -> None:
+    system = await start(LOOK, says("ok"))
+    async with (
+        aiohttp.ClientSession() as http,
+        http.get(system.url.replace("/v1/session", "/healthz")) as response,
+    ):
+        assert await response.json() == {"status": "ok"}

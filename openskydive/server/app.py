@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from aiohttp import WSCloseCode, WSMsgType, web
 from pydantic import ValidationError
 
+from openskydive.protocol.geometry import Size
 from openskydive.protocol.messages import (
     MAX_MESSAGE_BYTES,
     PROTOCOL_VERSION,
@@ -28,6 +29,7 @@ from openskydive.protocol.video import (
 
 from .model.base import Guardian, Model
 from .remote import Outbox
+from .screen import png_size
 from .session import Session
 from .store import Store
 
@@ -79,7 +81,12 @@ class Service:
         return app
 
     async def _health(self, _: web.Request) -> web.Response:
-        return web.json_response({"status": "ok", "sessions": len(self._entries)})
+        # Nothing more: anyone can ask, without the token.
+        return web.json_response({"status": "ok"})
+
+    @property
+    def active_sessions(self) -> frozenset[str]:
+        return frozenset(self._entries)
 
     async def _shutdown(self, _: web.Application) -> None:
         for socket in list(self._sockets):
@@ -118,7 +125,7 @@ class Service:
         outbox: Outbox = asyncio.Queue()
         writer = asyncio.create_task(self._write(socket, outbox))
         entry.session.attach(outbox, resumed)
-        log.info("session %s: %s", entry.session.id, "resumed" if resumed else "started")
+        log.info("session %s: %s", entry.session.label, "resumed" if resumed else "started")
         try:
             async for message in socket:
                 if entry.socket is not socket:
@@ -141,7 +148,7 @@ class Service:
         else:
             loop = asyncio.get_running_loop()
             entry.expiry = loop.call_later(self._settings.reconnect_seconds, self._expire, entry.session.id)
-        log.info("session %s: disconnected", entry.session.id)
+        log.info("session %s: disconnected", entry.session.label)
 
     async def _read_start(self, socket: web.WebSocketResponse) -> SessionStart:
         try:
@@ -216,9 +223,18 @@ class Service:
             message = unpack_binary(data)
         except BinaryFormatError as error:
             raise _Reject(ErrorCode.INVALID_MESSAGE, str(error)) from error
+        # Pictures larger than the client was told to send would cost memory here and mislead the model.
+        limits = session.desktop.image_limits
         if isinstance(message, FrameMessage):
+            if not limits.accepts(Size(message.width, message.height)):
+                raise _Reject(ErrorCode.INVALID_MESSAGE, "the frame is larger than the image limits")
             await session.desktop.received_frame(message)
         else:
+            size = png_size(message.png)
+            if size is None or not limits.accepts(size):
+                raise _Reject(
+                    ErrorCode.INVALID_MESSAGE, "the inspection is not a PNG within the image limits"
+                )
             session.desktop.received_inspection(message)
 
     @staticmethod

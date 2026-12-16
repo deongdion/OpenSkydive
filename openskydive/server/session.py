@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import uuid
 
@@ -51,6 +52,9 @@ class Session:
         step_limit: int,
     ) -> None:
         self.id = uuid.uuid4().hex
+        """Secret: whoever knows it can resume the session."""
+        self.label = hashlib.sha256(self.id.encode()).hexdigest()[:12]
+        """For logs, which may be read by others."""
         self.platform = platform
         self.desktop = RemoteDesktop(model.image_limits, reconnect_seconds, frame_seconds)
         self._store = store
@@ -123,7 +127,7 @@ class Session:
                 # A new instruction replaces the question that was open.
                 self._answer.set_result(False)
             if self._turn is None:
-                self._turn = asyncio.create_task(self._work(), name=f"turn-{self.id}")
+                self._turn = asyncio.create_task(self._work(), name=f"turn-{self.label}")
         self.desktop.send(InputAccepted(revision=message.revision))
 
     # Turn
@@ -142,11 +146,11 @@ class Session:
                 self._agent.note_stopped()
                 outcome = TurnOutcome.CANCELLED
             except (ModelError, DesktopError) as error:
-                log.warning("session %s: %s", self.id, error)
+                log.warning("session %s: %s", self.label, error)
                 self._fail(error.code, str(error))
                 outcome = TurnOutcome.FAILED
             except Exception:
-                log.exception("session %s: the turn failed", self.id)
+                log.exception("session %s: the turn failed", self.label)
                 self._fail(ErrorCode.INTERNAL, "something went wrong on the server")
                 outcome = TurnOutcome.FAILED
             finally:

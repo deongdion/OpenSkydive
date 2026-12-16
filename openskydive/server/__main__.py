@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import ipaddress
 import logging
 import os
 import secrets
@@ -97,9 +98,18 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
     )
 
 
-async def _purge_regularly(store: Store, days: float) -> None:
+def _is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+async def _purge_regularly(store: Store, days: float, service: Service) -> None:
     while True:
-        if removed := await store.purge(days):
+        if removed := await store.purge(days, keep=service.active_sessions):
             log.info("deleted %d sessions older than %g days", removed, days)
         await asyncio.sleep(_PURGE_SECONDS)
 
@@ -116,10 +126,18 @@ async def serve(settings: Settings) -> None:
     service = Service(settings.service, model_type(client, settings.operator), guardian, store)
     runner = web.AppRunner(service.application())
     await runner.setup()
-    purge = asyncio.create_task(_purge_regularly(store, settings.retention_days))
+    purge = asyncio.create_task(_purge_regularly(store, settings.retention_days, service))
     try:
-        await web.TCPSite(runner, settings.host, settings.port).start()
+        try:
+            await web.TCPSite(runner, settings.host, settings.port).start()
+        except OSError as error:
+            sys.exit(f"Cannot listen on {settings.host}:{settings.port}: {error.strerror}. Use --port.")
         log.info("listening on http://%s:%d", settings.host, settings.port)
+        if not _is_loopback(settings.host):
+            log.warning(
+                "listening beyond this computer over plain HTTP: the token and the screen can be read on "
+                "the way. Put the server behind TLS (see the README)."
+            )
         if settings.token_is_new:
             print(f"{TOKEN_VARIABLE}={settings.service.token}", file=sys.stderr, flush=True)
         await asyncio.Event().wait()

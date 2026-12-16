@@ -37,9 +37,19 @@ def _encode_png(image: av.VideoFrame) -> bytes:
     return buffer.getvalue()
 
 
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+def png_size(data: bytes) -> Size | None:
+    """The size a PNG declares, read without decoding it; None if it is not a PNG."""
+    if not data.startswith(_PNG_SIGNATURE) or data[12:16] != b"IHDR":
+        return None
+    return Size(int.from_bytes(data[16:20]), int.from_bytes(data[20:24]))
+
+
 def enlarge(png: bytes, limits: ImageLimits) -> bytes:
     """Scale a crop up to the largest size the model takes, so small details become legible."""
-    with Image.open(io.BytesIO(png)) as image:
+    with Image.open(io.BytesIO(png), formats=["PNG"]) as image:
         image.load()
     factor = max(1, limits.max_edge // max(image.size) + 1)
     size = limits.fit(Size(image.width * factor, image.height * factor))
