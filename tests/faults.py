@@ -59,8 +59,10 @@ async def test_stop_while_disconnected_still_stops(start) -> None:
     system.model.gate = asyncio.Event()
     system.client.request("go")
     await until(lambda: system.model.requests)
+    states = len(system.view.states)
     await drop(system)
-    await until(lambda: system.client._socket is None)
+    # The client may be back within milliseconds, so look for the drop in its history, not its present.
+    await until(lambda: ConnectionState.RECONNECTING in system.view.states[states:])
     system.client.stop()
     system.model.gate.set()
     assert await system.outcome() is TurnOutcome.CANCELLED

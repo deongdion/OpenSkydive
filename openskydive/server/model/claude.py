@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import html
 from collections.abc import Iterator
 from contextlib import AbstractAsyncContextManager, contextmanager
 from dataclasses import dataclass
@@ -45,6 +46,7 @@ IMAGE_LIMITS = ImageLimits(max_edge=2576, max_tokens=4784, patch=28)
 _COMPACTION_BETA = "compact-2026-01-12"
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
 _UPDATES_BETA = "thinking-display-updates-2026-08-18"
+_WITHHELD = "[Withheld: the model declined to go on after this result.]"
 
 
 class Effort(StrEnum):
@@ -206,8 +208,10 @@ class ClaudeConversation:
             self._shorten(message)
             self._results, self._requests = [], []
         elif stop is StopKind.REFUSED:
-            # Drop the refused request, or it would be sent again with the next one. Results must stay.
+            # Drop the refused request, or it would be sent again with the next one. Results must stay,
+            # since the calls they answer are in the history; but what they showed may be what was refused.
             self._requests = []
+            self._results = [{**result, "content": [text_block(_WITHHELD)]} for result in self._results]
         # A truncated or refused reply may hold half a call, so it is neither run nor remembered.
         actions = tuple(translate(b.id, b.name, b.input) for b in calls) if stop is StopKind.ACTIONS else ()
         return Reply(stop, text, actions, _usage(message))
@@ -253,11 +257,16 @@ class ClaudeGuardian:
 
     def _question(self, question: SafetyQuestion) -> BetaMessageParam:
         steps = _proposed_steps.dump_json(tuple(_ProposedStep(s.command, s.text) for s in question.steps))
-        requests = "\n".join(f"<request>{text}</request>" for text in question.requests)
+        # The model writes the steps and anyone can write on the screen: neither may close a tag and
+        # pass for the user. Escaped like this the JSON still reads the same.
+        steps_text = steps.decode().replace("<", "\\u003c").replace(">", "\\u003e")
+        requests = "\n".join(
+            f"<request>{html.escape(text, quote=False)}</request>" for text in question.requests
+        )
         content: list[BetaContentBlockParam] = [
             _image(question.screenshot.png),
             text_block(
-                f"<user_requests>\n{requests}\n</user_requests>\n<proposed_steps>{steps.decode()}</proposed_steps>"
+                f"<user_requests>\n{requests}\n</user_requests>\n<proposed_steps>{steps_text}</proposed_steps>"
             ),
         ]
         return {"role": "user", "content": content}

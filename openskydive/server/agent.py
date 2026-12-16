@@ -7,6 +7,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from openskydive.protocol.commands import (
+    ButtonDown,
+    ButtonUp,
     Click,
     Command,
     CommandStatus,
@@ -16,8 +18,9 @@ from openskydive.protocol.commands import (
     Point,
     ReadCursor,
     Scroll,
+    TypeText,
 )
-from openskydive.protocol.messages import CommandResult, TurnOutcome
+from openskydive.protocol.messages import MAX_REQUEST_CHARS, CommandResult, TurnOutcome
 
 from .model.base import (
     Action,
@@ -31,6 +34,7 @@ from .model.base import (
     Reply,
     SafetyQuestion,
     Screenshot,
+    Step,
     StopKind,
     TakeScreenshot,
     Verdict,
@@ -44,6 +48,7 @@ from .store import EventKind
 _NOT_EXECUTED = "Not executed: an earlier computer action in this turn failed."
 _STOPPED = "Not executed: the user stopped the task."
 _DECLINED = "Not executed: the user did not approve this action."
+_FAILED = "Not executed: the user's computer could not be reached or did not answer ({})."
 _NO_SCREENSHOT = "Take a screenshot first, so the action is based on the current screen."
 
 Record = Callable[[EventKind, object], Awaitable[None]]
@@ -73,14 +78,58 @@ def _describe(result: CommandResult) -> str:
     return f"{text}: {result.detail}" if result.detail else text
 
 
-def _positions(command: Command) -> tuple[Point, ...]:
+_TRUSTED_CHARACTERS = 4 * MAX_REQUEST_CHARS
+"""How much of what the person said the guardian is shown. Dropping old requests only makes it stricter."""
+
+
+def _at_cursor(command: Command) -> bool:
+    """Whether the command acts wherever the cursor happens to be."""
     match command:
-        case Click(at=Point() as at) | Scroll(at=Point() as at) | Move(to=at):
-            return (at,)
-        case Drag(start=start, end=end):
-            return (start, end)
+        case Click(at=None) | Scroll(at=None) | ButtonDown() | ButtonUp():
+            return True
         case _:
-            return ()
+            return False
+
+
+def _positions(steps: tuple[Step, ...], cursor: Point | None) -> list[Point]:
+    """Where each pointer step acts, following the cursor from step to step."""
+    points: list[Point] = []
+    for step in steps:
+        match step.command:
+            case Click(at=Point() as at) | Scroll(at=Point() as at) | Move(to=at):
+                points.append(at)
+                cursor = at
+            case Drag(start=start, end=end):
+                points += [start, end]
+                cursor = end
+            case command if _at_cursor(command) and cursor is not None:
+                points.append(cursor)
+    return points
+
+
+def _segments(actions: tuple[Action, ...]) -> list[tuple[Action, ...]]:
+    """Split so that each part ends at a step that can change something.
+
+    The guardian then judges every such step on the screen as it is right before it: the step before may
+    have opened a dialog that is not on the earlier screenshot. Typing right after a step that changes
+    something joins it (click a field, then type), since the guardian sees both and the text is all it does.
+    """
+    parts: list[list[Action]] = [[]]
+    for action in actions:
+        changes = isinstance(action, Perform) and action.step.command.can_change_state
+        types_after_change = (
+            isinstance(action, Perform)
+            and isinstance(action.step.command, TypeText)
+            and len(parts) > 1
+            and not parts[-1]
+        )
+        if types_after_change:
+            parts[-2].append(action)
+            continue
+        parts[-1].append(action)
+        if changes:
+            parts.append([])
+    return [tuple(part) for part in parts if part]
 
 
 class Agent:
@@ -99,7 +148,9 @@ class Agent:
         self._step_limit = step_limit
         self._waiting: list[Request] = []
         self._trusted: list[str] = []
-        """What the person said or approved, as context for the guardian."""
+        """What the person said, as context for the guardian."""
+        self._approvals: list[str] = []
+        """What the person approved when asked. Good for the rest of this turn only."""
         self._revision = 0
         self._seen_frame: int | None = None
         self._last_action_us = 0
@@ -118,22 +169,41 @@ class Agent:
     def note_stopped(self) -> None:
         """Keep both the model and the guardian from taking the stopped request for a standing order."""
         self._conversation.note_stopped()
-        self._trusted.append("(the user stopped the task at this point)")
+        self._trust("(the user stopped the task at this point)")
+        self._approvals.clear()
+
+    def _trust(self, text: str) -> None:
+        self._trusted.append(text)
+        while len(self._trusted) > 1 and sum(map(len, self._trusted)) > _TRUSTED_CHARACTERS:
+            del self._trusted[0]
 
     def _take_requests(self) -> None:
         for request in self._waiting:
             self._conversation.add_request(request.text)
-            self._trusted.append(request.text)
+            self._trust(request.text)
             self._revision = request.revision
         self._waiting.clear()
 
     async def run_turn(self) -> TurnOutcome:
+        try:
+            return await self._turn()
+        finally:
+            self._approvals.clear()
+
+    async def _turn(self) -> TurnOutcome:
         for _ in range(self._step_limit):
             self._take_requests()
             reply = await self._conversation.respond(lambda note: self._hooks.say(note, False))
+            if reply.stop is StopKind.ACTIONS:
+                if reply.text:
+                    self._hooks.say(reply.text, False)
+                if not await self._act(reply):
+                    return TurnOutcome.DECLINED
+                continue
             await self._hooks.record(EventKind.REPLY, reply)
             match reply.stop:
                 case StopKind.REFUSED:
+                    self._trust("(the model declined the request above)")
                     return TurnOutcome.REFUSED
                 case StopKind.TRUNCATED:
                     self._hooks.say("The model's reply was cut off before it was complete.", False)
@@ -143,24 +213,32 @@ class Agent:
                         self._hooks.say(reply.text, True)
                     if not self._waiting:
                         return TurnOutcome.COMPLETED
-                case StopKind.ACTIONS:
-                    if reply.text:
-                        self._hooks.say(reply.text, False)
-                    if not await self._act(reply):
-                        return TurnOutcome.DECLINED
         return TurnOutcome.STEP_LIMIT
 
     async def _act(self, reply: Reply) -> bool:
-        """Answer every action of the reply, whatever happens. Returns False if the person declined."""
+        """Answer every action of the reply, whatever happens. Returns False if the person declined.
+
+        The history already holds the reply's calls, so from here on each must get its result, or every
+        later request is rejected; that is why recording the reply happens in here too.
+        """
         results: list[ActionResult] = []
         rest = _STOPPED
         try:
-            if not await self._approved(reply.actions):
-                rest = _DECLINED
-                return False
-            await self._run(reply.actions, results)
+            await self._hooks.record(EventKind.REPLY, reply)
+            for segment in _segments(reply.actions):
+                if not await self._approved(segment):
+                    rest = _DECLINED
+                    return False
+                if not await self._run(segment, results):
+                    break
             rest = _NOT_EXECUTED
             return True
+        except asyncio.CancelledError:
+            rest = _STOPPED
+            raise
+        except Exception as error:
+            rest = _FAILED.format(type(error).__name__)
+            raise
         finally:
             answered = {result.call_id for result in results}
             missing = [a for a in reply.actions if a.call_id not in answered]
@@ -172,9 +250,10 @@ class Agent:
         if self._guardian is None or not any(step.command.can_change_state for step in steps):
             return True
         shot = await self._desktop.screenshot(self._last_action_us)
-        points = [point for step in steps for point in _positions(step.command)]
+        cursor = await self._cursor(shot.sequence) if any(_at_cursor(s.command) for s in steps) else None
+        points = _positions(steps, cursor)
         marked = Screenshot(shot.sequence, await asyncio.to_thread(mark_positions, shot.png, points))
-        question = SafetyQuestion(tuple(self._trusted), steps, marked)
+        question = SafetyQuestion((*self._trusted, *self._approvals), steps, marked)
         try:
             verdict = await self._guardian.judge(question)
         except ModelError as error:
@@ -185,11 +264,17 @@ class Agent:
         approved = await self._hooks.ask_user(verdict)
         await self._hooks.record(EventKind.DECISION, {"approved": approved})
         if approved:
-            self._trusted.append(f"(approved when asked) {verdict.action}")
+            # Worded by the guardian, which reads the screen; so it holds only until the turn ends.
+            self._approvals.append(f"(approved when asked, for this task only) {verdict.action}")
         return approved
 
-    async def _run(self, actions: tuple[Action, ...], results: list[ActionResult]) -> None:
-        """Run until one fails. Neighbouring commands go out together to save round trips."""
+    async def _cursor(self, frame: int) -> Point | None:
+        """Where a click without a position would land, so the guardian can see it."""
+        [result] = await self._desktop.run([Step(ReadCursor())], frame, self._revision)
+        return result.cursor if result.status is CommandStatus.SUCCEEDED else None
+
+    async def _run(self, actions: tuple[Action, ...], results: list[ActionResult]) -> bool:
+        """Run until one fails; returns whether all succeeded. Neighbouring commands go out together."""
         index = 0
         while index < len(actions):
             action = actions[index]
@@ -206,7 +291,8 @@ class Agent:
                 index += 1
             results += done
             if any(result.failed for result in done):
-                return
+                return False
+        return True
 
     async def _look(self, action: TakeScreenshot | ZoomIn | InvalidAction) -> ActionResult:
         match action:

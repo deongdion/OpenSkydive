@@ -24,8 +24,9 @@ from openskydive.protocol.commands import (
     Wait,
 )
 from openskydive.protocol.geometry import Rect
-from openskydive.protocol.messages import TurnOutcome
+from openskydive.protocol.messages import ErrorCode, TurnOutcome
 from openskydive.server.model.base import InvalidAction, Perform, Step, TakeScreenshot, Verdict, ZoomIn
+from openskydive.server.remote import DesktopError
 from openskydive.server.store import EventKind
 
 LOOK = acts(TakeScreenshot("look"))
@@ -308,7 +309,8 @@ async def test_blocked_action_runs_only_after_approval(start) -> None:
     system.client.decide(await asyncio.wait_for(system.view.approvals.get(), 5), False)
     assert await system.outcome() is TurnOutcome.DECLINED
     assert len(system.input.events) == 2
-    assert guardian.questions[1].requests == ("mail it", "(approved when asked) Send the mail", "again")
+    # An approval is worded by the guardian, which reads the screen; it must not outlast its task.
+    assert guardian.questions[1].requests == ("mail it", "again")
 
 
 async def test_looking_and_pointing_need_no_safety_check(start) -> None:
@@ -375,3 +377,73 @@ async def test_browsers_and_garbage_are_refused(start) -> None:
             await socket.send_str('{"type":"turn.cancel"}')
             answer = await socket.receive_json()
             assert (answer["code"], answer["fatal"]) == ("invalid_message", True)
+
+
+async def test_a_click_without_a_position_is_marked_where_the_cursor_is(start) -> None:
+    guardian = ScriptedGuardian([Verdict(True, "", "")])
+    system = await start(LOOK, acts(do("a", Click())), says("ok"), guardian=guardian)
+    system.input.position = (REGION.left + 300, REGION.top + 120)
+    assert await system.ask("go") is TurnOutcome.COMPLETED
+    with Image.open(io.BytesIO(guardian.questions[0].screenshot.png)) as image:
+        assert image.getpixel((316, 120)) == (255, 0, 255)
+
+
+async def test_each_change_is_judged_on_the_screen_right_before_it(start) -> None:
+    """A click may open a dialog; the key pressed next is judged with that dialog in view."""
+    guardian = ScriptedGuardian([Verdict(True, "", "")] * 2)
+    steps = acts(
+        do("a", Click(at=Point(x=1, y=1))),
+        do("b", TypeText(), "name"),
+        do("c", PressKey(chord="Return")),
+    )
+    system = await start(LOOK, steps, says("ok"), guardian=guardian)
+
+    def repaint(event: tuple[object, ...]) -> None:
+        if event[0] == "up":
+            system.screen.color = (10, 200, 90)
+
+    system.input.on_event = repaint
+    assert await system.ask("go") is TurnOutcome.COMPLETED
+    first, second = guardian.questions
+    assert [type(step.command) for step in first.steps] == [Click, TypeText]
+    assert [type(step.command) for step in second.steps] == [PressKey]
+    with Image.open(io.BytesIO(second.screenshot.png)) as image:
+        red, green, _ = image.getpixel((5, 5))
+        assert red < 30 < 180 < green
+
+
+async def test_stop_while_the_reply_is_being_recorded_still_answers_every_call(start, monkeypatch) -> None:
+    """Without an answer for each call the model's history is broken and every later request fails."""
+    system = await start(LOOK, acts(do("a", PressKey(chord="x"))), says("ok"))
+    store_event = system.store.add_event
+    held = asyncio.Event()
+
+    async def slow(session_id: str, kind: EventKind, body: object) -> None:
+        if kind is EventKind.REPLY and system.model.results:
+            held.set()
+            await asyncio.sleep(30)
+        await store_event(session_id, kind, body)
+
+    monkeypatch.setattr(system.store, "add_event", slow)
+    system.client.request("go")
+    await asyncio.wait_for(held.wait(), 5)
+    system.client.stop()
+    assert await system.outcome() is TurnOutcome.CANCELLED
+    assert [result.call_id for result in system.model.results[-1]] == ["a"]
+
+
+async def test_a_lost_desktop_is_not_reported_to_the_model_as_a_stop(start, monkeypatch) -> None:
+    system = await start(LOOK, acts(do("a", PressKey(chord="x"))), says("ok"))
+    async with asyncio.timeout(5):
+        while not system.service._entries:
+            await asyncio.sleep(0.01)
+    [entry] = system.service._entries.values()
+
+    async def unreachable(*_: object) -> None:
+        raise DesktopError(ErrorCode.NO_SCREEN, "the client did not reconnect")
+
+    monkeypatch.setattr(entry.session.desktop, "run", unreachable)
+    assert await system.ask("go") is TurnOutcome.FAILED
+    [result] = system.model.results[-1]
+    assert "stopped" not in result.text
+    assert "DesktopError" in result.text
