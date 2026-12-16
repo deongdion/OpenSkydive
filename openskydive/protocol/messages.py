@@ -11,7 +11,7 @@ from .commands import Command, CommandStatus, Point, ReasonCode
 from .geometry import ImageLimits
 from .wire import wire
 
-PROTOCOL_VERSION: Final = 2
+PROTOCOL_VERSION: Final = 3
 MAX_MESSAGE_BYTES: Final = 64 * 1024
 MAX_REQUEST_CHARS: Final = 8_192
 # Keeps one delta far below MAX_MESSAGE_BYTES even if every character is escaped.
@@ -170,13 +170,22 @@ class TurnFinished:
     outcome: TurnOutcome
 
 
+class TextKind(StrEnum):
+    ANSWER = "answer"
+    """The model's answer to the request."""
+    PROGRESS = "progress"
+    """What the model wrote between its steps, or a note from the server."""
+    THINKING = "thinking"
+    """The model's reasoning, as the model's service summarises it."""
+    ACTIVITY = "activity"
+    """What was done on the desktop: a screenshot taken for the model, a command and how it went."""
+
+
 @wire
 class AssistantText:
-    """`final` is the answer; otherwise it is a progress note."""
-
     type: Literal[MessageType.ASSISTANT_TEXT] = MessageType.ASSISTANT_TEXT
     text: str
-    final: bool
+    kind: TextKind
 
 
 @wire

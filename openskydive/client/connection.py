@@ -31,6 +31,7 @@ from openskydive.protocol.messages import (
     ServerMessage,
     SessionCreated,
     SessionStart,
+    TextKind,
     TurnCancel,
     TurnFinished,
     TurnOutcome,
@@ -67,7 +68,7 @@ class SessionView(Protocol):
 
     def state_changed(self, state: ConnectionState) -> None: ...
 
-    def assistant_said(self, text: str, final: bool) -> None: ...
+    def assistant_said(self, text: str, kind: TextKind) -> None: ...
 
     def approval_needed(self, check_id: str, action: str, explanation: str) -> None: ...
 
@@ -366,8 +367,8 @@ class ClientSession:
                 self.executor.ready(message)
             case FrameAck(sequence=sequence, needs_keyframe=needs_keyframe):
                 self._video.acknowledge(sequence, needs_keyframe)
-            case AssistantText(text=text, final=final):
-                self._view.assistant_said(text, final)
+            case AssistantText(text=text, kind=kind):
+                self._view.assistant_said(text, kind)
             case SafetyFinished(outcome=SafetyOutcome.BLOCKED):
                 self._backend.remember_focus()
                 self._view.approval_needed(message.check_id, message.action, message.explanation)

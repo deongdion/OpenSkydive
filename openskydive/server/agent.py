@@ -13,13 +13,17 @@ from openskydive.protocol.commands import (
     Command,
     CommandStatus,
     Drag,
+    HoldKey,
     Inspect,
     Move,
     Point,
+    PressKey,
     ReadCursor,
     Scroll,
+    TypeText,
+    Wait,
 )
-from openskydive.protocol.messages import MAX_REQUEST_CHARS, CommandResult, Platform, TurnOutcome
+from openskydive.protocol.messages import MAX_REQUEST_CHARS, CommandResult, Platform, TextKind, TurnOutcome
 
 from .model.base import (
     Action,
@@ -40,7 +44,7 @@ from .model.base import (
     ZoomIn,
 )
 from .remote import RemoteDesktop
-from .screen import enlarge, mark_positions
+from .screen import enlarge, mark_positions, png_size
 from .store import EventKind
 
 # The wording the computer tool's documentation asks for.
@@ -51,14 +55,14 @@ _FAILED = "Not executed: the user's computer could not be reached or did not ans
 _NO_SCREENSHOT = "Take a screenshot first, so the action is based on the current screen."
 
 Record = Callable[[EventKind, object], Awaitable[None]]
-Say = Callable[[str, bool], None]
+Say = Callable[[str, TextKind], None]
 AskUser = Callable[[Verdict], Awaitable[bool]]
 
 
 @dataclass(frozen=True, slots=True)
 class AgentHooks:
     say: Say
-    """Show text to the person; the flag marks the final answer."""
+    """Show text to the person."""
     ask_user: AskUser
     record: Record
 
@@ -75,6 +79,45 @@ def _describe(result: CommandResult) -> str:
         parts.append(f"({result.reason.value})")
     text = " ".join(parts)
     return f"{text}: {result.detail}" if result.detail else text
+
+
+_SHOWN_TYPING = 80
+"""Characters of typed text shown in the activity log."""
+
+
+def _at(point: Point | None) -> str:
+    return f" at ({point.x}, {point.y})" if point is not None else " where the cursor is"
+
+
+def _narrate(command: Command, text: str = "") -> str:
+    """One line for the activity log; positions are in the screenshot the model saw."""
+    match command:
+        case Click(button=button, count=count, at=at):
+            times = {1: "", 2: "double-", 3: "triple-"}[count]
+            return f"{button.value.capitalize()} {times}click{_at(at)}"
+        case Move(to=to):
+            return f"Move the pointer to ({to.x}, {to.y})"
+        case Drag(start=start, end=end):
+            return f"Drag from ({start.x}, {start.y}) to ({end.x}, {end.y})"
+        case Scroll(down=down, right=right, at=at):
+            return f"Scroll {down} down, {right} right{_at(at)}"
+        case ButtonDown(button=button) | ButtonUp(button=button):
+            return f"{button.value.capitalize()} button {'down' if isinstance(command, ButtonDown) else 'up'}"
+        case PressKey(chord=chord, repeat=repeat):
+            return f"Press {chord}" + (f" {repeat} times" if repeat > 1 else "")
+        case HoldKey(chord=chord, duration_ms=duration):
+            return f"Hold {chord} for {duration} ms"
+        case TypeText():
+            shown = text if len(text) <= _SHOWN_TYPING else text[:_SHOWN_TYPING] + "…"
+            return f"Type {shown!r}"
+        case Wait(duration_ms=duration):
+            return f"Wait {duration} ms"
+        case Inspect(top_left=a, bottom_right=b):
+            return f"Zoom in on ({a.x}, {a.y})-({b.x}, {b.y})"
+        case ReadCursor():
+            return "Read the pointer position"
+        case _:
+            return command.kind.value.replace("_", " ").capitalize()
 
 
 _TRUSTED_CHARACTERS = 4 * MAX_REQUEST_CHARS
@@ -196,7 +239,7 @@ class Agent:
             reply, declined = await self._exchange()
             if reply.stop is StopKind.ACTIONS:
                 if reply.text:
-                    self._hooks.say(reply.text, False)
+                    self._hooks.say(reply.text, TextKind.PROGRESS)
                 if declined:
                     return TurnOutcome.DECLINED
                 continue
@@ -205,11 +248,13 @@ class Agent:
                     self._trust("(the model declined the request above)")
                     return TurnOutcome.REFUSED
                 case StopKind.TRUNCATED:
-                    self._hooks.say("The model's reply was cut off before it was complete.", False)
+                    self._hooks.say(
+                        "The model's reply was cut off before it was complete.", TextKind.PROGRESS
+                    )
                     return TurnOutcome.FAILED
                 case StopKind.FINISHED:
                     if reply.text:
-                        self._hooks.say(reply.text, True)
+                        self._hooks.say(reply.text, TextKind.ANSWER)
                     if not self._waiting:
                         return TurnOutcome.COMPLETED
         return TurnOutcome.STEP_LIMIT
@@ -222,7 +267,9 @@ class Agent:
         """
         arrived: asyncio.Queue[Action | None] = asyncio.Queue()
         answering = asyncio.create_task(
-            self._conversation.respond(lambda note: self._hooks.say(note, False), arrived.put_nowait)
+            self._conversation.respond(
+                lambda note: self._hooks.say(note, TextKind.THINKING), arrived.put_nowait
+            )
         )
         answering.add_done_callback(lambda _: arrived.put_nowait(None))
         received: list[Action] = []
@@ -360,12 +407,18 @@ class Agent:
             case TakeScreenshot(call_id=call_id):
                 shot = await self._desktop.screenshot(self._last_action_us)
                 self._seen_frame = shot.sequence
+                size = png_size(shot.png)
+                shown = f"{size.width}x{size.height}" if size is not None else "a"
+                self._hooks.say(
+                    f"Screenshot {shown} sent to the model (frame {shot.sequence})", TextKind.ACTIVITY
+                )
                 return ActionResult(call_id, png=shot.png)
             case ZoomIn(call_id=call_id):
                 if self._seen_frame is None:
                     return ActionResult(call_id, _NO_SCREENSHOT, failed=True)
                 command = Inspect(top_left=action.top_left, bottom_right=action.bottom_right)
                 result, png = await self._desktop.inspect(command, self._seen_frame, self._revision)
+                self._hooks.say(f"{_narrate(command)}: {_describe(result)}", TextKind.ACTIVITY)
                 await self._hooks.record(EventKind.RESULT, result)
                 if result.status is not CommandStatus.SUCCEEDED or png is None:
                     return ActionResult(call_id, _describe(result), failed=True)
@@ -382,6 +435,9 @@ class Agent:
         results: list[ActionResult] = []
         for action, result in zip(batch, commands, strict=True):
             await self._hooks.record(EventKind.RESULT, result)
+            self._hooks.say(
+                f"{_narrate(action.step.command, action.step.text)}: {_describe(result)}", TextKind.ACTIVITY
+            )
             self._last_action_us = max(self._last_action_us, result.finished_at_us)
             if result.status is not CommandStatus.SUCCEEDED:
                 # The caller answers the rest of the batch.

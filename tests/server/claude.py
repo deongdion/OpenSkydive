@@ -162,13 +162,13 @@ async def test_conversation_on_the_wire(api: FakeApi) -> None:
 
     first, second = api.bodies
     assert first["tools"][0] == {"type": "computer_toolset_20260801"}
-    assert first["thinking"] == {"type": "adaptive", "display": "updates"}
+    assert first["thinking"] == {"type": "adaptive", "display": "summarized"}
     assert first["output_config"] == {"effort": "medium"}
     assert first["fallbacks"] == "default"
     assert first["cache_control"] == {"type": "ephemeral"}
     assert first["system"].endswith("The computer runs Windows.")
     assert "server-side-fallback-2026-07-01" in api.betas[0]
-    assert "thinking-display-updates-2026-08-18" in api.betas[0]
+    assert "thinking-display-updates" not in api.betas[0]  # Summaries, not short updates.
     # The history only grows, and the model's blocks go back as they came.
     assert second["messages"][0] == first["messages"][0]
     echoed = second["messages"][1]["content"]

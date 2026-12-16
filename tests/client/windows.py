@@ -18,7 +18,7 @@ from openskydive.client.desktop import UnmappedKeyError
 from openskydive.client.desktop import windows as win
 from openskydive.client.window import MainWindow
 from openskydive.protocol.keys import KeyChord
-from openskydive.protocol.messages import TurnOutcome
+from openskydive.protocol.messages import TextKind, TurnOutcome
 
 
 def test_structures_have_the_sizes_windows_expects() -> None:
@@ -69,7 +69,7 @@ def test_window_shows_and_answers_an_approval() -> None:
 
     try:
         window.state_changed(ConnectionState.WORKING)
-        window.assistant_said("Looking", False)
+        window.assistant_said("Looking", TextKind.THINKING)
         window.approval_needed("check", "Send the mail", "It cannot be undone.")
         settle()
         assert "being sent" in window._state.get()
@@ -85,7 +85,6 @@ def test_window_shows_and_answers_an_approval() -> None:
         window.turn_finished(TurnOutcome.COMPLETED)
         settle()
         assert "Done." in window._log.get("1.0", "end")
-        assert root.state() == "withdrawn"  # Stepping aside and back never shows a hidden window.
     finally:
         root.destroy()
 

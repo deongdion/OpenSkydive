@@ -72,6 +72,12 @@ async def test_look_act_and_answer(start) -> None:
     # Line breaks and tabs are pressed as keys, the rest is typed.
     assert system.input.typed == text.replace("\n", "").replace("\t", "")
     assert system.view.texts == [("done", True)]
+    # The person can follow each screenshot and command.
+    shots = [line for line in system.view.activity if line.startswith("Screenshot ")]
+    assert len(shots) == 2 and f"{REGION.width}x{REGION.height}" in shots[0]
+    assert "Left double-click at (10, 20): succeeded" in system.view.activity
+    assert any(line.startswith("Type '안녕, world!") for line in system.view.activity)
+    assert "Press ctrl+s: succeeded" in system.view.activity
     assert system.view.states[-1] is ConnectionState.READY
 
 

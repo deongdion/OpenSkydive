@@ -25,6 +25,7 @@ from openskydive.protocol.messages import (
     ServerError,
     SessionCreated,
     SessionStart,
+    TextKind,
     TurnCancel,
     TurnFinished,
     TurnOutcome,
@@ -247,9 +248,9 @@ class Session:
 
     # Hooks of the agent
 
-    def _say(self, text: str, final: bool) -> None:
+    def _say(self, text: str, kind: TextKind) -> None:
         for start in range(0, len(text), _TEXT_PIECE):
-            self.desktop.send(AssistantText(text=text[start : start + _TEXT_PIECE], final=final))
+            self.desktop.send(AssistantText(text=text[start : start + _TEXT_PIECE], kind=kind))
 
     async def _record(self, kind: EventKind, body: object) -> None:
         await self._store.add_event(self.id, kind, body)

@@ -25,7 +25,7 @@ from openskydive.client.video import VideoSettings
 from openskydive.protocol.commands import MouseButton
 from openskydive.protocol.geometry import ImageLimits, Rect
 from openskydive.protocol.keys import KeyChord
-from openskydive.protocol.messages import Platform, TurnOutcome
+from openskydive.protocol.messages import Platform, TextKind, TurnOutcome
 from openskydive.server.app import Service, ServiceSettings
 from openskydive.server.model.base import (
     Action,
@@ -204,6 +204,8 @@ class RecordingView:
     def __init__(self) -> None:
         self.states: list[ConnectionState] = []
         self.texts: list[tuple[str, bool]] = []
+        """What the model said, with whether it is the answer; screen and command notes are in `activity`."""
+        self.activity: list[str] = []
         self.outcomes: asyncio.Queue[TurnOutcome] = asyncio.Queue()
         self.approvals: asyncio.Queue[str] = asyncio.Queue()
         self.failures: list[str] = []
@@ -213,8 +215,11 @@ class RecordingView:
     def state_changed(self, state: ConnectionState) -> None:
         self.states.append(state)
 
-    def assistant_said(self, text: str, final: bool) -> None:
-        self.texts.append((text, final))
+    def assistant_said(self, text: str, kind: TextKind) -> None:
+        if kind is TextKind.ACTIVITY:
+            self.activity.append(text)
+        else:
+            self.texts.append((text, kind is TextKind.ANSWER))
 
     def approval_needed(self, check_id: str, action: str, explanation: str) -> None:
         self.approvals.put_nowait(check_id)

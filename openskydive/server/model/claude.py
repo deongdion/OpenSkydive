@@ -53,7 +53,6 @@ IMAGE_LIMITS = ImageLimits(max_edge=2576, max_tokens=4784, patch=28)
 
 _COMPACTION_BETA = "compact-2026-01-12"
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
-_UPDATES_BETA = "thinking-display-updates-2026-08-18"
 _WITHHELD = "[Withheld: the model declined to go on after this result.]"
 
 
@@ -226,17 +225,17 @@ class ClaudeConversation:
             system=self._system,
             messages=messages,
             tools=[BetaComputerToolset20260801Param(type=TOOLSET_TYPE), *_OWN_TOOLS],
-            thinking={"type": "adaptive", "display": "updates"},
+            thinking={"type": "adaptive", "display": "summarized"},
             output_config={"effort": self._settings.effort.value},
             cache_control={"type": "ephemeral"} if self._settings.caching is Caching.ON else anthropic.omit,
-            betas=[_FALLBACK_BETA, _UPDATES_BETA, _COMPACTION_BETA],
+            betas=[_FALLBACK_BETA, _COMPACTION_BETA],
             # Screenshots would otherwise fill the request (76 of 2560x1440 reach the 128 MB limit).
             context_management={"edits": [{"type": "compact_20260112"}]},
             fallbacks="default",
         )
 
     def _report_thinking(self, thinking: str, on_progress: OnProgress) -> None:
-        # With `display: updates` this is a short note for the person, or empty.
+        # With `display: summarized` this is a readable summary of the reasoning, shown as it is.
         if thinking.strip():
             on_progress(thinking.strip())
 

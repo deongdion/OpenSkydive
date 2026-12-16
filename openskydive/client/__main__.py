@@ -12,7 +12,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from openskydive.protocol.messages import TurnOutcome
+from openskydive.protocol.messages import TextKind, TurnOutcome
 
 from .activity import UserAction, UserActivity
 from .capture import open_screen
@@ -53,8 +53,8 @@ class ConsoleView:
                 self.failed("the server does not take spoken requests (start it with --speech-model)")
                 self.turn_finished(TurnOutcome.FAILED)
 
-    def assistant_said(self, text: str, final: bool) -> None:
-        print(text, file=sys.stdout if final else sys.stderr)
+    def assistant_said(self, text: str, kind: TextKind) -> None:
+        print(text, file=sys.stdout if kind is TextKind.ANSWER else sys.stderr)
 
     def approval_needed(self, check_id: str, action: str, explanation: str) -> None:
         print(f"declined without a window to ask in: {action} ({explanation})", file=sys.stderr)
