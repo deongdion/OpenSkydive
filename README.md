@@ -130,7 +130,8 @@ On slower links quality is kept and the frame rate drops: a continuously scrolli
 | Screen capture | DXGI, `mss` fallback | `mss` |
 | Mouse and keyboard | SendInput | Quartz events |
 | Detecting user input | Raw Input | event tap |
-| Tested on real hardware | ✅ | ❌ not yet |
+| Unit and integration tests in CI | ✅ Python 3.11–3.13 | ✅ |
+| Real mouse and keyboard tested | ✅ | ❌ not yet |
 
 **Limitations**
 
