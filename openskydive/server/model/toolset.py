@@ -10,6 +10,7 @@ from typing import Annotated, Any, Final
 from pydantic import ConfigDict, Field, TypeAdapter, ValidationError, with_config
 
 from openskydive.protocol.commands import (
+    Annotate,
     ButtonDown,
     ButtonUp,
     Click,
@@ -22,6 +23,7 @@ from openskydive.protocol.commands import (
     PressKey,
     ReadCursor,
     Scroll,
+    Shape,
     TypeText,
     Wait,
 )
@@ -51,6 +53,8 @@ class Member(StrEnum):
     HOLD_KEY = "hold_key"
     TYPE = "type"
     WAIT = "wait"
+    ANNOTATE = "annotate"
+    """Not part of Claude's computer toolset: a tool of its own, also there."""
 
 
 class ScrollDirection(StrEnum):
@@ -134,6 +138,15 @@ class _WaitInput:
 
 @_strict
 @dataclass(frozen=True, slots=True)
+class _AnnotateInput:
+    shape: Shape
+    start: _Pair | None = None
+    end: _Pair | None = None
+    text: str | None = None
+
+
+@_strict
+@dataclass(frozen=True, slots=True)
 class _ZoomInput:
     region: _Region
 
@@ -212,6 +225,10 @@ _STEPS: dict[Member, _Translation] = {
     ),
     Member.TYPE: _translation(_TypeInput, lambda v: Step(TypeText(), v.text)),
     Member.WAIT: _translation(_WaitInput, lambda v: Step(Wait(duration_ms=_milliseconds(v.duration)))),
+    Member.ANNOTATE: _translation(
+        _AnnotateInput,
+        lambda v: Step(Annotate(shape=v.shape, start=_at(v.start), end=_at(v.end), text=v.text or "")),
+    ),
 }
 _ZOOM: TypeAdapter[_ZoomInput] = TypeAdapter(_ZoomInput)
 
@@ -234,6 +251,12 @@ _DESCRIPTIONS = {
     Member.HOLD_KEY: "Hold a key or combination for some seconds.",
     Member.TYPE: "Type text where the keyboard focus is.",
     Member.WAIT: "Wait for some seconds.",
+    Member.ANNOTATE: (
+        "Draw over the screen for the user to see, to point something out: a `box` (start and end are "
+        "opposite corners), an `arrow` from start to end, a `label` with text at start, or `clear` to "
+        "remove all drawings. Coordinates are pixels of the latest screenshot. Drawings never reach an "
+        "application, and screenshots do not show them."
+    ),
 }
 
 

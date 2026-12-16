@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import logging
 import os
 import secrets
 import sys
@@ -19,6 +20,8 @@ from .base import InputError, KeyCode, OnStop, OnUserAction, UnmappedKeyError
 
 # Windows only. This also tells type checkers on other systems to skip the rest.
 assert sys.platform == "win32"
+
+log = logging.getLogger(__name__)
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -209,6 +212,59 @@ def _process_of(window: int | None) -> int | None:
     return process.value
 
 
+# Drawing over the screen
+
+_GWL_EXSTYLE = -20
+_WS_EX_TOPMOST = 0x00000008
+_WS_EX_TRANSPARENT = 0x00000020
+_WS_EX_TOOLWINDOW = 0x00000080
+_WS_EX_LAYERED = 0x00080000
+_WS_EX_NOACTIVATE = 0x08000000
+_WDA_EXCLUDEFROMCAPTURE = 0x00000011
+_CWP_SKIPINVISIBLE = 0x0001
+_CWP_SKIPTRANSPARENT = 0x0004
+
+user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+user32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+user32.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
+user32.SetWindowDisplayAffinity.restype = wintypes.BOOL
+user32.GetDesktopWindow.restype = wintypes.HWND
+user32.ChildWindowFromPointEx.argtypes = [wintypes.HWND, wintypes.POINT, wintypes.UINT]
+user32.ChildWindowFromPointEx.restype = wintypes.HWND
+
+
+def virtual_screen() -> tuple[int, int, int, int]:
+    """Left, top, width and height of all displays together, in physical pixels."""
+    metric = user32.GetSystemMetrics
+    return (
+        metric(_Metric.DESKTOP_LEFT),
+        metric(_Metric.DESKTOP_TOP),
+        metric(_Metric.DESKTOP_WIDTH),
+        metric(_Metric.DESKTOP_HEIGHT),
+    )
+
+
+def make_overlay(window: int) -> None:
+    """Let input pass through a top-level window, keep it from taking focus, and keep it out of
+    screen capture (so the model sees the screen, not the drawing)."""
+    style = user32.GetWindowLongPtrW(window, _GWL_EXSTYLE)
+    added = _WS_EX_LAYERED | _WS_EX_TRANSPARENT | _WS_EX_NOACTIVATE | _WS_EX_TOOLWINDOW | _WS_EX_TOPMOST
+    user32.SetWindowLongPtrW(window, _GWL_EXSTYLE, style | added)
+    if not user32.SetWindowDisplayAffinity(window, _WDA_EXCLUDEFROMCAPTURE):
+        log.warning("the drawing layer may show in screenshots: %s", ctypes.WinError(ctypes.get_last_error()))
+
+
+def _window_at(x: int, y: int) -> int | None:
+    """The window that input at a point reaches. A window that lets input through is not it."""
+    window = user32.WindowFromPoint(wintypes.POINT(x, y))
+    if window and user32.GetWindowLongPtrW(window, _GWL_EXSTYLE) & _WS_EX_TRANSPARENT:
+        skip = _CWP_SKIPINVISIBLE | _CWP_SKIPTRANSPARENT
+        window = user32.ChildWindowFromPointEx(user32.GetDesktopWindow(), wintypes.POINT(x, y), skip)
+    return window or None
+
+
 def _is_own_window(window: int | None) -> bool:
     return _process_of(window) == os.getpid()
 
@@ -331,13 +387,13 @@ class WindowsInput:
         _send(*(_keyboard(0, unit, _Key.UNICODE | up) for unit in units for up in (0, _Key.UP)))
 
     def owns_point(self, x: int, y: int) -> bool:
-        return _is_own_window(user32.WindowFromPoint(wintypes.POINT(x, y)))
+        return _is_own_window(_window_at(x, y))
 
     def owns_focus(self) -> bool:
         return _is_own_window(user32.GetForegroundWindow())
 
     def refuses_point(self, x: int, y: int) -> bool:
-        return _outranks_this_process(user32.WindowFromPoint(wintypes.POINT(x, y)))
+        return _outranks_this_process(_window_at(x, y))
 
     def refuses_focus(self) -> bool:
         return _outranks_this_process(user32.GetForegroundWindow())

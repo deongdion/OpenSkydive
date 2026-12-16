@@ -11,6 +11,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
 
 from openskydive.protocol.commands import (
+    Annotate,
     ButtonDown,
     ButtonUp,
     Click,
@@ -39,6 +40,7 @@ from .capture import CaptureError
 from .clock import now_us
 from .desktop import InputBackend, InputError, UnmappedKeyError
 from .frames import FrameLedger, SentFrame
+from .overlay import Drawing, Overlay
 
 log = logging.getLogger(__name__)
 
@@ -108,6 +110,8 @@ class CommandExecutor:
         self._current: Command | None = None
         self._failed_batch: str | None = None
         self._revision: int | None = None
+        self.overlay: Overlay | None = None
+        """Where the model's drawings go; without one, drawing fails."""
         self._held_button: MouseButton | None = None
         self._held_keys: list[int] = []
         self._worker = asyncio.create_task(self._run(), name="commands")
@@ -158,6 +162,8 @@ class CommandExecutor:
             self._finish(pending.begin, _skip(ReasonCode.STOPPED, "the user stopped the task"))
         # Also when a command is still running: it may wait for something that will never come.
         self._release_all()
+        if self.overlay is not None:
+            self.overlay.clear()
 
     def release(self) -> None:
         """Let go of keys and buttons a finished task left held."""
@@ -279,7 +285,18 @@ class CommandExecutor:
                 self._send_inspection(pending.begin.command_id, png)
             case ReadCursor():
                 return frame.from_desktop(*self._backend.cursor())
+            case Annotate():
+                self._annotate(command, frame)
         return None
+
+    def _annotate(self, command: Annotate, frame: SentFrame) -> None:
+        if self.overlay is None:
+            raise _NotDone(
+                CommandStatus.FAILED, ReasonCode.EXECUTION_FAILED, "this client cannot draw over the screen"
+            )
+        start = None if command.start is None else self._locate(frame, command.start)
+        end = None if command.end is None else self._locate(frame, command.end)
+        self.overlay.draw(Drawing(command.shape, start, end, command.text))
 
     async def _until_ready(self, pending: _Pending) -> None:
         ready = asyncio.ensure_future(pending.ready.wait())

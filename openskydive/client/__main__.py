@@ -129,6 +129,7 @@ def _run_window(settings: Settings) -> None:
         nonlocal session
         try:
             session = build_session(settings, window, backend, monitor)
+            session.executor.overlay = window.overlay
         except Exception as error:
             # Otherwise the window would wait for a connection that never starts.
             log.exception("could not start")

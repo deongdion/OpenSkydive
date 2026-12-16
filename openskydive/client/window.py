@@ -13,6 +13,7 @@ from tkinter import ttk
 from openskydive.protocol.messages import MAX_REQUEST_CHARS, TurnOutcome
 
 from .connection import ClientSession, ConnectionState
+from .overlay import screen_overlay
 
 _POLL_MS = 50
 _STATE_TEXT = {
@@ -109,6 +110,7 @@ class MainWindow:
             row=1, column=0, columnspan=2, sticky="ew", pady=(8, 0)
         )
         root.after(_POLL_MS, self._drain)
+        self.overlay = screen_overlay(root, self._updates.put)
 
     def run(self) -> None:
         self._entry.focus_set()

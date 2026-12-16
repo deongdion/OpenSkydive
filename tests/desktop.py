@@ -21,7 +21,18 @@ from PIL import Image
 from openskydive.client.activity import UserAction
 from openskydive.client.capture import open_screen
 from openskydive.client.desktop import open_desktop, prepare_process
-from openskydive.protocol.commands import Click, Drag, HoldKey, MouseButton, Point, PressKey, Scroll, TypeText
+from openskydive.protocol.commands import (
+    Annotate,
+    Click,
+    Drag,
+    HoldKey,
+    MouseButton,
+    Point,
+    PressKey,
+    Scroll,
+    Shape,
+    TypeText,
+)
 from openskydive.protocol.messages import TurnOutcome
 from openskydive.server.model.base import Perform, Step, TakeScreenshot
 
@@ -218,3 +229,48 @@ def test_own_window_is_protected_and_asks_on_top() -> None:
     assert window._card.winfo_ismapped()
     assert backend.owns_point(x, y)
     root.destroy()
+
+
+async def test_drawings_let_clicks_through_and_stay_out_of_screenshots(system, target: Target) -> None:
+    import tkinter as tk
+
+    from openskydive.client.desktop.windows import make_overlay, virtual_screen
+    from openskydive.client.overlay import ScreenOverlay
+
+    session, _ = system
+    backend, _ = open_desktop()
+    root = tk.Tk()
+    root.withdraw()
+    session.client.executor.overlay = ScreenOverlay(root, lambda call: call(), virtual_screen(), make_overlay)
+
+    async def pump() -> None:
+        while True:
+            root.update()
+            await asyncio.sleep(0.01)
+
+    pumping = asyncio.create_task(pump())
+    try:
+        x, y = target.center("pad")
+        box = Annotate(shape=Shape.BOX, start=at(x - 60, y - 60), end=at(x + 60, y + 60))
+        label = Annotate(shape=Shape.LABEL, start=at(x - 60, y - 100), text="여기")
+        session.model.script = [
+            LOOK,
+            acts(do("box", box), do("label", label), TakeScreenshot("drawn")),
+            acts(do("click", Click(at=at(x, y)))),
+            says("done"),
+        ]
+        assert await session.ask("go") is TurnOutcome.COMPLETED
+        _, drawn, clicked = session.model.results
+        assert not any(result.failed for result in [*drawn, *clicked])
+        # The click went through the drawing to the window under it.
+        await target.until("press")
+        assert not backend.owns_point(x, y)
+        assert not backend.owns_focus()
+        # Screenshots leave the drawing out: the box's edge shows the window's own color.
+        with Image.open(io.BytesIO(drawn[2].png)) as image:
+            edge = image.getpixel((x - 60, y))
+        assert max(abs(a - b) for a, b in zip(edge, (0x20, 0x40, 0xC0), strict=True)) <= 12, edge
+    finally:
+        pumping.cancel()
+        await asyncio.gather(pumping, return_exceptions=True)
+        root.destroy()

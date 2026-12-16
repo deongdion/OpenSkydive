@@ -12,12 +12,14 @@ import pytest
 from aiohttp import web
 
 from openskydive.protocol.commands import (
+    Annotate,
     Click,
     Drag,
     HoldKey,
     Point,
     PressKey,
     Scroll,
+    Shape,
     TypeText,
     Wait,
 )
@@ -154,7 +156,7 @@ async def test_conversation_on_the_wire(api: FakeApi) -> None:
     assert (reply.stop, reply.text) == (StopKind.FINISHED, "Done.")
 
     first, second = api.bodies
-    assert first["tools"] == [{"type": "computer_toolset_20260801"}]
+    assert first["tools"][0] == {"type": "computer_toolset_20260801"}
     assert first["thinking"] == {"type": "adaptive", "display": "updates"}
     assert first["output_config"] == {"effort": "medium"}
     assert first["fallbacks"] == "default"
@@ -417,3 +419,31 @@ async def test_a_long_compatible_conversation_keeps_its_requests_and_stays_valid
         if b["type"] == "tool_result"
     }
     assert answers <= calls
+
+
+def test_annotate_translation() -> None:
+    action = translate("t", "annotate", {"shape": "arrow", "start": [1, 2], "end": [30, 40]})
+    assert action == Perform(
+        "t", Step(Annotate(shape=Shape.ARROW, start=Point(x=1, y=2), end=Point(x=30, y=40)))
+    )
+    refused = translate("t", "annotate", {"shape": "label", "start": [1, 2]})
+    assert isinstance(refused, InvalidAction) and "text" in refused.problem
+
+
+async def test_annotate_is_a_tool_of_its_own_next_to_the_toolset(api: FakeApi) -> None:
+    api.replies = [
+        message("tool_use", tool("t1", "annotate", shape="clear")),
+        message("end_turn", {"type": "text", "text": "Done."}),
+    ]
+    conversation = ClaudeModel(api.client, SETTINGS).new_conversation(Platform.WINDOWS)
+    conversation.add_request("show me")
+    reply = await conversation.respond(lambda _: None)
+    conversation.add_results([ActionResult(reply.actions[0].call_id)])
+    await conversation.respond(lambda _: None)
+    first, second = api.bodies
+    assert [tool.get("name") or tool.get("type") for tool in first["tools"]] == [
+        "computer_toolset_20260801",
+        "annotate",
+    ]
+    [result] = second["messages"][2]["content"]
+    assert result["tool_use_id"] == "t1" and "toolset_name" not in result

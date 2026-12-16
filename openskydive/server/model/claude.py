@@ -19,7 +19,9 @@ from anthropic.types.beta import (
     BetaMessage,
     BetaMessageParam,
     BetaTextBlockParam,
+    BetaToolParam,
     BetaToolResultBlockParam,
+    BetaToolUseBlock,
 )
 from pydantic import TypeAdapter, ValidationError
 
@@ -28,6 +30,7 @@ from openskydive.protocol.geometry import ImageLimits
 from openskydive.protocol.messages import ErrorCode, Platform
 
 from .base import (
+    Action,
     ActionResult,
     Conversation,
     ModelError,
@@ -39,7 +42,7 @@ from .base import (
     Usage,
     Verdict,
 )
-from .toolset import TOOLSET_NAME, TOOLSET_TYPE, translate
+from .toolset import TOOLSET_NAME, TOOLSET_TYPE, Member, definitions, translate
 
 # Image limits of Claude 4.7 and later, from the vision documentation.
 IMAGE_LIMITS = ImageLimits(max_edge=2576, max_tokens=4784, patch=28)
@@ -150,6 +153,14 @@ _STOP_KINDS = {
 }
 
 
+# Tools of this project, next to the computer toolset.
+_OWN_TOOLS: list[BetaToolParam] = [
+    {"name": d.name, "description": d.description, "input_schema": d.schema}
+    for d in definitions()
+    if d.name == Member.ANNOTATE
+]
+_OWN_TOOL_NAMES = {tool["name"] for tool in _OWN_TOOLS}
+
 _SYSTEM_NAMES = {
     Platform.WINDOWS: "\n\nThe computer runs Windows.",
     Platform.MACOS: "\n\nThe computer runs macOS.",
@@ -168,6 +179,8 @@ class ClaudeConversation:
         # Waiting for the next message. Tool results have to come before any other content.
         self._results: list[BetaToolResultBlockParam] = []
         self._requests: list[BetaTextBlockParam] = []
+        self._own_tool_calls: set[str] = set()
+        """Calls of tools outside the computer toolset, whose results must not name it."""
 
     def add_request(self, text: str) -> None:
         self._requests.append(text_block(text))
@@ -179,7 +192,14 @@ class ClaudeConversation:
         self._results += [self._result(result) for result in results]
 
     def _result(self, result: ActionResult) -> BetaToolResultBlockParam:
+        if result.call_id in self._own_tool_calls:
+            return plain_result(result)
         return {**plain_result(result), "toolset_name": TOOLSET_NAME}
+
+    def _translate(self, block: BetaToolUseBlock) -> Action:
+        if block.name in _OWN_TOOL_NAMES:
+            self._own_tool_calls.add(block.id)
+        return translate(block.id, block.name, block.input)
 
     def _stream(
         self, messages: list[BetaMessageParam]
@@ -189,7 +209,7 @@ class ClaudeConversation:
             max_tokens=self._settings.max_tokens,
             system=self._system,
             messages=messages,
-            tools=[BetaComputerToolset20260801Param(type=TOOLSET_TYPE)],
+            tools=[BetaComputerToolset20260801Param(type=TOOLSET_TYPE), *_OWN_TOOLS],
             thinking={"type": "adaptive", "display": "updates"},
             output_config={"effort": self._settings.effort.value},
             cache_control={"type": "ephemeral"} if self._settings.caching is Caching.ON else anthropic.omit,
@@ -220,7 +240,7 @@ class ClaudeConversation:
                         if block.type == "thinking":
                             self._report_thinking(block.thinking, on_progress)
                         elif block.type == "tool_use" and on_action is not None:
-                            on_action(translate(block.id, block.name, block.input))
+                            on_action(self._translate(block))
                 message = await stream.get_final_message()
         stop = _STOP_KINDS.get(message.stop_reason or "", StopKind.TRUNCATED)
         text = "\n".join(b.text for b in message.content if b.type == "text").strip()
@@ -235,7 +255,7 @@ class ClaudeConversation:
             self._requests = []
             self._results = [{**result, "content": [text_block(_WITHHELD)]} for result in self._results]
         # A truncated or refused reply may hold half a call, so it is neither run nor remembered.
-        actions = tuple(translate(b.id, b.name, b.input) for b in calls) if stop is StopKind.ACTIONS else ()
+        actions = tuple(self._translate(b) for b in calls) if stop is StopKind.ACTIONS else ()
         return Reply(stop, text, actions, _usage(message))
 
 

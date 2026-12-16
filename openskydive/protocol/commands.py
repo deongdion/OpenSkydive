@@ -5,7 +5,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Annotated, Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from .keys import KeyChord, KeyParseError, Modifier
 from .wire import wire
@@ -45,6 +45,7 @@ class CommandKind(StrEnum):
     WAIT = "wait"
     INSPECT = "inspect"
     CURSOR = "cursor"
+    ANNOTATE = "annotate"
 
 
 @wire
@@ -189,6 +190,45 @@ class ReadCursor(_Command):
     kind: Literal[CommandKind.CURSOR] = CommandKind.CURSOR
 
 
+class Shape(StrEnum):
+    BOX = "box"
+    """`start` and `end` are opposite corners."""
+    ARROW = "arrow"
+    """From `start` to `end`, which the head points at."""
+    LABEL = "label"
+    """`text` written at `start`."""
+    CLEAR = "clear"
+    """Remove everything drawn so far."""
+
+
+MAX_LABEL_CHARS = 200
+
+
+@wire
+class Annotate(_Command):
+    """Draw over the screen for the person to see. It does not reach any application, and screenshots
+    leave it out, so the model sees the screen as it is."""
+
+    kind: Literal[CommandKind.ANNOTATE] = CommandKind.ANNOTATE
+    shape: Shape
+    start: Point | None = None
+    end: Point | None = None
+    text: Annotated[str, Field(max_length=MAX_LABEL_CHARS)] = ""
+
+    @model_validator(mode="after")
+    def _complete(self) -> Annotate:
+        needed = {
+            Shape.BOX: ("start", "end"),
+            Shape.ARROW: ("start", "end"),
+            Shape.LABEL: ("start", "text"),
+            Shape.CLEAR: (),
+        }[self.shape]
+        missing = [name for name in needed if not getattr(self, name)]
+        if missing:
+            raise ValueError(f"a {self.shape.value} needs {' and '.join(missing)}")
+        return self
+
+
 Command = Annotated[
     Move
     | Click
@@ -201,7 +241,8 @@ Command = Annotated[
     | TypeText
     | Wait
     | Inspect
-    | ReadCursor,
+    | ReadCursor
+    | Annotate,
     Field(discriminator="kind"),
 ]
 
