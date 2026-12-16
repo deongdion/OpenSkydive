@@ -5,7 +5,7 @@ import io
 
 import aiohttp
 import pytest
-from harness import REGION, TOKEN, ScriptedGuardian, acts, says
+from harness import REGION, TOKEN, ScriptedGuardian, ScriptedModel, acts, says
 from PIL import Image
 
 from openskydive.client.activity import UserAction
@@ -28,6 +28,7 @@ from openskydive.protocol.geometry import Rect
 from openskydive.protocol.keys import Modifier
 from openskydive.protocol.messages import ErrorCode, TurnOutcome
 from openskydive.protocol.video import BinaryKind, FrameMessage
+from openskydive.server.agent import Agent, Request
 from openskydive.server.model.base import InvalidAction, Perform, Step, TakeScreenshot, Verdict, ZoomIn
 from openskydive.server.remote import DesktopError
 from openskydive.server.store import EventKind
@@ -392,8 +393,8 @@ async def test_a_click_without_a_position_is_marked_where_the_cursor_is(start) -
 
 
 async def test_each_change_is_judged_on_the_screen_right_before_it(start) -> None:
-    """A click may open a dialog; the key pressed next is judged with that dialog in view."""
-    guardian = ScriptedGuardian([Verdict(True, "", "")] * 2)
+    """A click may open a dialog; what is typed and pressed next is judged with that dialog in view."""
+    guardian = ScriptedGuardian([Verdict(True, "", "")] * 3)
     steps = acts(
         do("a", Click(at=Point(x=1, y=1))),
         do("b", TypeText(), "name"),
@@ -407,10 +408,13 @@ async def test_each_change_is_judged_on_the_screen_right_before_it(start) -> Non
 
     system.input.on_event = repaint
     assert await system.ask("go") is TurnOutcome.COMPLETED
-    first, second = guardian.questions
-    assert [type(step.command) for step in first.steps] == [Click, TypeText]
-    assert [type(step.command) for step in second.steps] == [PressKey]
-    with Image.open(io.BytesIO(second.screenshot.png)) as image:
+    click, typing, enter = guardian.questions
+    assert [type(step.command) for step in click.steps] == [Click]
+    assert [type(step.command) for step in typing.steps] == [TypeText]
+    # Enter is judged knowing what it submits.
+    assert [step.command for step in enter.steps] == [PressKey(chord="Return")]
+    assert [step.text for step in enter.done] == ["", "name"]
+    with Image.open(io.BytesIO(typing.screenshot.png)) as image:
         red, green, _ = image.getpixel((5, 5))
         assert red < 30 < 180 < green
 
@@ -433,6 +437,48 @@ async def test_stop_while_the_reply_is_being_recorded_still_answers_every_call(s
     system.client.stop()
     assert await system.outcome() is TurnOutcome.CANCELLED
     assert [result.call_id for result in system.model.results[-1]] == ["a"]
+
+
+async def test_without_a_guardian_a_reply_goes_out_as_one_batch(start, monkeypatch) -> None:
+    system = await start(LOOK, acts(*(do(f"c{i}", Click(at=Point(x=i, y=i))) for i in range(4))), says("ok"))
+    async with asyncio.timeout(5):
+        while not system.service._entries:
+            await asyncio.sleep(0.01)
+    [entry] = system.service._entries.values()
+    desktop = entry.session.desktop
+    batches: list[int] = []
+    run = desktop.run
+
+    async def counted(steps: list[Step], seen: int, revision: int) -> object:
+        batches.append(len(steps))
+        return await run(steps, seen, revision)
+
+    monkeypatch.setattr(desktop, "run", counted)
+    assert await system.ask("go") is TurnOutcome.COMPLETED
+    assert batches == [4]
+
+
+def test_an_approval_ends_with_a_new_request() -> None:
+    agent = Agent(ScriptedModel(), None, None, None, step_limit=1)  # type: ignore[arg-type]
+    agent.add_request(Request(1, "delete the file"))
+    agent._take_requests()
+    agent._trust("(approved when asked, for this task only) Delete the file", approval=True)
+    agent.add_request(Request(2, "now something else"))
+    agent._take_requests()
+    assert agent._trusted_now() == ("delete the file", "now something else")
+
+
+async def test_zooming_into_much_of_a_large_display_works(start) -> None:
+    """The crop comes at the display's own resolution, larger than any frame."""
+    zoom = ZoomIn("z", Point(x=0, y=0), Point(x=2000, y=1400))
+    system = await start(LOOK, acts(zoom), says("ok"))
+    system.screen.region = Rect(0, 0, 3840, 2160)
+    await asyncio.sleep(0.5)
+    assert await system.ask("go") is TurnOutcome.COMPLETED
+    [result] = system.model.results[-1]
+    assert not result.failed
+    with Image.open(io.BytesIO(result.png)) as image:
+        assert max(image.size) <= 2576
 
 
 async def test_a_lost_desktop_is_not_reported_to_the_model_as_a_stop(start, monkeypatch) -> None:

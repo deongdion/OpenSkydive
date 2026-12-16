@@ -18,7 +18,6 @@ from openskydive.protocol.commands import (
     Point,
     ReadCursor,
     Scroll,
-    TypeText,
 )
 from openskydive.protocol.messages import MAX_REQUEST_CHARS, CommandResult, TurnOutcome
 
@@ -111,23 +110,12 @@ def _segments(actions: tuple[Action, ...]) -> list[tuple[Action, ...]]:
     """Split so that each part ends at a step that can change something.
 
     The guardian then judges every such step on the screen as it is right before it: the step before may
-    have opened a dialog that is not on the earlier screenshot. Typing right after a step that changes
-    something joins it (click a field, then type), since the guardian sees both and the text is all it does.
+    have opened a dialog that is not on the earlier screenshot.
     """
     parts: list[list[Action]] = [[]]
     for action in actions:
-        changes = isinstance(action, Perform) and action.step.command.can_change_state
-        types_after_change = (
-            isinstance(action, Perform)
-            and isinstance(action.step.command, TypeText)
-            and len(parts) > 1
-            and not parts[-1]
-        )
-        if types_after_change:
-            parts[-2].append(action)
-            continue
         parts[-1].append(action)
-        if changes:
+        if isinstance(action, Perform) and action.step.command.can_change_state:
             parts.append([])
     return [tuple(part) for part in parts if part]
 
@@ -147,10 +135,10 @@ class Agent:
         self._hooks = hooks
         self._step_limit = step_limit
         self._waiting: list[Request] = []
-        self._trusted: list[str] = []
-        """What the person said, as context for the guardian."""
-        self._approvals: list[str] = []
-        """What the person approved when asked. Good for the rest of this turn only."""
+        self._trusted: list[tuple[str, bool]] = []
+        """What the person said or approved, oldest first, as context for the guardian. The flag marks an
+        approval, which is worded by the guardian (it reads the screen), so it holds only for the task it
+        was given for: until the turn ends or a new request comes."""
         self._revision = 0
         self._seen_frame: int | None = None
         self._last_action_us = 0
@@ -169,15 +157,23 @@ class Agent:
     def note_stopped(self) -> None:
         """Keep both the model and the guardian from taking the stopped request for a standing order."""
         self._conversation.note_stopped()
+        self._forget_approvals()
         self._trust("(the user stopped the task at this point)")
-        self._approvals.clear()
 
-    def _trust(self, text: str) -> None:
-        self._trusted.append(text)
-        while len(self._trusted) > 1 and sum(map(len, self._trusted)) > _TRUSTED_CHARACTERS:
+    def _trust(self, text: str, approval: bool = False) -> None:
+        self._trusted.append((text, approval))
+        while len(self._trusted) > 1 and sum(len(text) for text, _ in self._trusted) > _TRUSTED_CHARACTERS:
             del self._trusted[0]
 
+    def _forget_approvals(self) -> None:
+        self._trusted = [entry for entry in self._trusted if not entry[1]]
+
+    def _trusted_now(self) -> tuple[str, ...]:
+        return tuple(text for text, _ in self._trusted)
+
     def _take_requests(self) -> None:
+        if self._waiting:
+            self._forget_approvals()
         for request in self._waiting:
             self._conversation.add_request(request.text)
             self._trust(request.text)
@@ -188,7 +184,7 @@ class Agent:
         try:
             return await self._turn()
         finally:
-            self._approvals.clear()
+            self._forget_approvals()
 
     async def _turn(self) -> TurnOutcome:
         for _ in range(self._step_limit):
@@ -225,8 +221,11 @@ class Agent:
         rest = _STOPPED
         try:
             await self._hooks.record(EventKind.REPLY, reply)
-            for segment in _segments(reply.actions):
-                if not await self._approved(segment):
+            # Without a guardian there is nothing to judge, and one batch saves round trips.
+            segments = _segments(reply.actions) if self._guardian is not None else [reply.actions]
+            for segment in segments:
+                done = tuple(a.step for a in reply.actions[: len(results)] if isinstance(a, Perform))
+                if not await self._approved(segment, done):
                     rest = _DECLINED
                     return False
                 if not await self._run(segment, results):
@@ -245,7 +244,7 @@ class Agent:
             results += [ActionResult(a.call_id, rest, failed=True) for a in missing]
             self._conversation.add_results(results)
 
-    async def _approved(self, actions: tuple[Action, ...]) -> bool:
+    async def _approved(self, actions: tuple[Action, ...], done: tuple[Step, ...]) -> bool:
         steps = tuple(a.step for a in actions if isinstance(a, Perform))
         if self._guardian is None or not any(step.command.can_change_state for step in steps):
             return True
@@ -253,7 +252,7 @@ class Agent:
         cursor = await self._cursor(shot.sequence) if any(_at_cursor(s.command) for s in steps) else None
         points = _positions(steps, cursor)
         marked = Screenshot(shot.sequence, await asyncio.to_thread(mark_positions, shot.png, points))
-        question = SafetyQuestion((*self._trusted, *self._approvals), steps, marked)
+        question = SafetyQuestion(self._trusted_now(), steps, marked, done)
         try:
             verdict = await self._guardian.judge(question)
         except ModelError as error:
@@ -265,7 +264,7 @@ class Agent:
         await self._hooks.record(EventKind.DECISION, {"approved": approved})
         if approved:
             # Worded by the guardian, which reads the screen; so it holds only until the turn ends.
-            self._approvals.append(f"(approved when asked, for this task only) {verdict.action}")
+            self._trust(f"(approved when asked, for this task only) {verdict.action}", approval=True)
         return approved
 
     async def _cursor(self, frame: int) -> Point | None:

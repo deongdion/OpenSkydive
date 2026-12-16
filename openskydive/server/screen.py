@@ -51,6 +51,14 @@ def enlarge(png: bytes, limits: ImageLimits) -> bytes:
     """Scale a crop up to the largest size the model takes, so small details become legible."""
     with Image.open(io.BytesIO(png), formats=["PNG"]) as image:
         image.load()
+    if not limits.accepts(Size(image.width, image.height)):
+        # A crop of a large part of a high-resolution display: there is nothing to enlarge.
+        size = limits.fit(Size(image.width, image.height))
+        buffer = io.BytesIO()
+        image.resize((size.width, size.height), Image.Resampling.LANCZOS).save(
+            buffer, "PNG", compress_level=1
+        )
+        return buffer.getvalue()
     factor = max(1, limits.max_edge // max(image.size) + 1)
     size = limits.fit(Size(image.width * factor, image.height * factor))
     buffer = io.BytesIO()

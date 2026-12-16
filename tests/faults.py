@@ -54,7 +54,11 @@ async def test_reconnecting_while_idle_reports_nothing(start) -> None:
     assert system.view.outcomes.empty()
 
 
-async def test_stop_while_disconnected_still_stops(start) -> None:
+async def test_stop_while_disconnected_still_stops(start, monkeypatch) -> None:
+    from openskydive.client import connection
+
+    # Slow enough to press Stop before the client is back.
+    monkeypatch.setattr(connection.random, "uniform", lambda low, high: 0.5)
     system = await start(LOOK, acts(do("a", PressKey(chord="x"))), says("finished anyway"))
     system.model.gate = asyncio.Event()
     system.client.request("go")
@@ -63,6 +67,7 @@ async def test_stop_while_disconnected_still_stops(start) -> None:
     await drop(system)
     # The client may be back within milliseconds, so look for the drop in its history, not its present.
     await until(lambda: ConnectionState.RECONNECTING in system.view.states[states:])
+    assert system.client._socket is None
     system.client.stop()
     system.model.gate.set()
     assert await system.outcome() is TurnOutcome.CANCELLED

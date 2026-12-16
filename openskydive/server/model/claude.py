@@ -240,6 +240,10 @@ _proposed_steps: TypeAdapter[tuple[_ProposedStep, ...]] = TypeAdapter(tuple[_Pro
 _verdict: TypeAdapter[Verdict] = TypeAdapter(Verdict)
 
 
+def _escaped_json(data: bytes) -> str:
+    return data.decode().replace("<", "\\u003c").replace(">", "\\u003e")
+
+
 def read_verdict(value: object) -> Verdict:
     return _verdict.validate_python(value)
 
@@ -259,14 +263,20 @@ class ClaudeGuardian:
         steps = _proposed_steps.dump_json(tuple(_ProposedStep(s.command, s.text) for s in question.steps))
         # The model writes the steps and anyone can write on the screen: neither may close a tag and
         # pass for the user. Escaped like this the JSON still reads the same.
-        steps_text = steps.decode().replace("<", "\\u003c").replace(">", "\\u003e")
+        steps_text = _escaped_json(steps)
+        done = ""
+        if question.done:
+            ran = _escaped_json(
+                _proposed_steps.dump_json(tuple(_ProposedStep(s.command, s.text) for s in question.done))
+            )
+            done = f"<steps_already_run>{ran}</steps_already_run>\n"
         requests = "\n".join(
             f"<request>{html.escape(text, quote=False)}</request>" for text in question.requests
         )
         content: list[BetaContentBlockParam] = [
             _image(question.screenshot.png),
             text_block(
-                f"<user_requests>\n{requests}\n</user_requests>\n<proposed_steps>{steps_text}</proposed_steps>"
+                f"<user_requests>\n{requests}\n</user_requests>\n{done}<proposed_steps>{steps_text}</proposed_steps>"
             ),
         ]
         return {"role": "user", "content": content}

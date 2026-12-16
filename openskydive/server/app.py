@@ -22,6 +22,7 @@ from openskydive.protocol.messages import (
 )
 from openskydive.protocol.video import (
     MAX_BINARY_BYTES,
+    MAX_DISPLAY_EDGE,
     BinaryFormatError,
     FrameMessage,
     unpack_binary,
@@ -231,7 +232,9 @@ class Service:
             await session.desktop.received_frame(message)
         else:
             size = png_size(message.png)
-            if size is None or not limits.accepts(size):
+            # A zoom is cut at the display's own resolution and scaled down here, so it may be larger than
+            # a frame; only the largest display edge sensibly bounds it.
+            if size is None or max(size.width, size.height) > MAX_DISPLAY_EDGE:
                 raise _Reject(
                     ErrorCode.INVALID_MESSAGE, "the inspection is not a PNG within the image limits"
                 )

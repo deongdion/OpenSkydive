@@ -60,7 +60,10 @@ class Store:
         # It holds what the person asked and what was typed for them, which can include passwords.
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
-        os.chmod(path, 0o600)  # SQLite gives its -wal and -shm files the same permissions.
+        # SQLite gives new -wal and -shm files the same permissions; ones left from before are set here.
+        for private in (path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")):
+            if private.exists():
+                os.chmod(private, 0o600)
         self._database = sqlite3.connect(path, check_same_thread=False)
         self._lock = threading.Lock()
         with self._lock, self._database:

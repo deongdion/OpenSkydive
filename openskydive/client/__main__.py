@@ -18,6 +18,8 @@ from .config import Settings, parse_settings
 from .connection import ClientSession, ConnectionState, SessionView
 from .desktop import ActivityMonitor, InputBackend, InputError, open_desktop, prepare_process
 
+log = logging.getLogger(__name__)
+
 STOP_HINT = "Control+Option+Delete" if sys.platform == "darwin" else "Ctrl+Alt+Backspace"
 
 
@@ -74,16 +76,20 @@ def build_session(
             loop.call_soon_threadsafe(started[0].stop)
 
     monitor.start(on_action, on_stop)
-    session = ClientSession(
-        connection=settings.connection,
-        video=settings.video,
-        inputs=settings.inputs,
-        ledger_capacity=settings.ledger_capacity,
-        open_source=partial(open_screen, settings.video.fps, settings.display),
-        backend=backend,
-        activity=activity,
-        view=view,
-    )
+    try:
+        session = ClientSession(
+            connection=settings.connection,
+            video=settings.video,
+            inputs=settings.inputs,
+            ledger_capacity=settings.ledger_capacity,
+            open_source=partial(open_screen, settings.video.fps, settings.display),
+            backend=backend,
+            activity=activity,
+            view=view,
+        )
+    except BaseException:
+        monitor.close()
+        raise
     started.append(session)
     return session
 
@@ -123,8 +129,9 @@ def _run_window(settings: Settings) -> None:
         nonlocal session
         try:
             session = build_session(settings, window, backend, monitor)
-        except InputError as error:
+        except Exception as error:
             # Otherwise the window would wait for a connection that never starts.
+            log.exception("could not start")
             window.failed(f"OpenSkydive cannot start: {error}")
             window.state_changed(ConnectionState.CLOSED)
             return

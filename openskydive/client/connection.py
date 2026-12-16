@@ -219,7 +219,8 @@ class ClientSession:
             async for message in socket:
                 if message.type is aiohttp.WSMsgType.ERROR:
                     # Includes a missing pong: the network is gone but nothing closed the socket.
-                    raise ConnectionError(f"the connection failed: {message.data}")
+                    log.info("connection lost: %s", message.data)
+                    break
                 if message.type is not aiohttp.WSMsgType.TEXT:
                     raise FatalConnectionError("the server sent an unexpected kind of message")
                 try:

@@ -8,6 +8,8 @@ from enum import IntEnum
 from typing import ClassVar, Final
 
 MAX_BINARY_BYTES: Final = 32 * 1024 * 1024
+MAX_DISPLAY_EDGE: Final = 16_384
+"""Longest display edge a client may report (an 8K display is 7680)."""
 
 
 class BinaryKind(IntEnum):

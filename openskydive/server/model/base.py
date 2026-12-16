@@ -121,6 +121,8 @@ class SafetyQuestion:
     """Everything the person asked for or approved in this conversation, oldest first."""
     steps: tuple[Step, ...]
     screenshot: Screenshot
+    done: tuple[Step, ...] = ()
+    """Earlier steps of the same reply, already run: typed text, say, that a key is about to submit."""
 
 
 @dataclass(frozen=True, slots=True)

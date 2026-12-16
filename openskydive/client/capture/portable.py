@@ -14,7 +14,7 @@ from ..clock import now_us
 from .base import CapturedImage, CaptureError
 
 _LAYOUT_CHECK_SECONDS = 1.0
-"""mss reads the display layout once. Reading it again takes about 1.3 ms (README.md), so once a second
+"""mss reads the display layout once. Reading it again took 0.4-1.9 ms on Windows, so once a second
 costs little and a resolution change is noticed before the model acts on many more frames."""
 
 

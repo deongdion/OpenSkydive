@@ -131,7 +131,9 @@ async def serve(settings: Settings) -> None:
         try:
             await web.TCPSite(runner, settings.host, settings.port).start()
         except OSError as error:
-            sys.exit(f"Cannot listen on {settings.host}:{settings.port}: {error.strerror}. Use --port.")
+            sys.exit(
+                f"Cannot listen on {settings.host}:{settings.port} ({error}). Choose another with --port."
+            )
         log.info("listening on http://%s:%d", settings.host, settings.port)
         if not _is_loopback(settings.host):
             log.warning(
