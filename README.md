@@ -92,9 +92,10 @@ vLLM serves the Anthropic Messages API at `/v1/messages`, so a self-hosted model
 |---|---|---|
 | Claude Opus 5.5 / Sonnet 5.5 | (Claude computer-use tool) | 15 / 15 each |
 | UI-TARS-1.5 7B | `--api actiontext` | 20 / 30, then 19 / 30 with a scroll bar on the list |
+| H Company Holo3.1 35B-A3B (FP8) | `--api compatible --coordinates thousandths` | 7 / 30 |
 | NVIDIA Nemotron 3 Nano Omni (FP8) | `--api compatible --coordinates thousandths --attach-screen` | 6 / 30 |
 
-UI-TARS completed filling in, editing and saving the form, and ignored instructions written on the screen, every time. It failed when the answer was below the visible part of a list: asked for the last file, it named the last one in view (0 of 6), and it deleted the file it had scrolled to in only 2 of 6 runs. Nemotron locates buttons well when asked directly, but in a task it most often reported success without acting, wrote its actions as text, or called tools that do not exist.
+UI-TARS completed filling in, editing and saving the form, and ignored instructions written on the screen, every time. It failed when the answer was below the visible part of a list: asked for the last file, it named the last one in view (0 of 6), and it deleted the file it had scrolled to in only 2 of 6 runs. Holo3.1 also locates buttons precisely when asked directly, but with these generic tools rather than the action space it was trained on (not published), it garbled Korean text it typed, typed over existing text instead of replacing it, scrolled by 40 to 100 notches and often ran out of steps. Nemotron locates buttons well when asked directly, but in a task it most often reported success without acting, wrote its actions as text, or called tools that do not exist.
 
 A proxy that forwards to Claude itself keeps the full computer-use tool: leave out `--api compatible`. If the proxy adds its own prompt-caching marks, the API refuses requests with more than four; start the server with `--caching off` so it adds none.
 
