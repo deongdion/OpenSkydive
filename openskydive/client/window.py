@@ -110,7 +110,7 @@ class MainWindow:
         # Hold to speak, like a walkie-talkie: what is said while it is down becomes the request.
         self._speak = ttk.Button(composer, text="Hold to speak")
         self._speak.bind("<ButtonPress-1>", lambda _: self._post(lambda session: session.start_voice()))
-        self._speak.bind("<ButtonRelease-1>", lambda _: self._post(lambda session: session.end_voice()))
+        self._speak.bind("<ButtonRelease-1>", lambda _: self._end_voice())
         ttk.Button(composer, text=f"Stop ({stop_hint})", command=self._stop).grid(
             row=1, column=0, columnspan=3, sticky="ew", pady=(8, 0)
         )
@@ -141,6 +141,22 @@ class MainWindow:
         self._write(Speaker.USER, text)
         self._hide_approval()
         self._post(lambda session: session.request(text))
+        self._step_aside()
+
+    def _end_voice(self) -> None:
+        self._post(lambda session: session.end_voice())
+        self._step_aside()
+
+    def _step_aside(self) -> None:
+        """Get out of the way while the model works: this window would cover what it needs, and models
+        trained without it (EvoCUA, UI-TARS) took it for part of the task and tried to close it. The stop
+        shortcut still works; the window comes back for an approval and when the turn ends."""
+        if self._root.state() == "normal":
+            self._root.iconify()
+
+    def _come_back(self) -> None:
+        if self._root.state() == "iconic":
+            self._root.deiconify()
 
     def _stop(self) -> None:
         self._hide_approval()
@@ -151,6 +167,8 @@ class MainWindow:
         self._hide_approval()
         if approval is not None:
             self._post(lambda session: session.decide(approval.check_id, approved))
+            if approved:
+                self._step_aside()
 
     # SessionView
 
@@ -166,9 +184,11 @@ class MainWindow:
     def turn_finished(self, outcome: TurnOutcome) -> None:
         self._updates.put(self._hide_approval)
         self._updates.put(lambda: self._write(Speaker.NOTICE, _OUTCOME_TEXT[outcome]))
+        self._updates.put(self._come_back)
 
     def failed(self, message: str) -> None:
         self._updates.put(lambda: self._write(Speaker.NOTICE, message))
+        self._updates.put(self._come_back)
 
     def speech_available(self, available: bool) -> None:
         self._updates.put(lambda: self._show_speak(available))

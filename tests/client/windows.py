@@ -85,6 +85,7 @@ def test_window_shows_and_answers_an_approval() -> None:
         window.turn_finished(TurnOutcome.COMPLETED)
         settle()
         assert "Done." in window._log.get("1.0", "end")
+        assert root.state() == "withdrawn"  # Stepping aside and back never shows a hidden window.
     finally:
         root.destroy()
 
