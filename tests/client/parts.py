@@ -97,3 +97,36 @@ async def test_a_monitor_that_cannot_start_leaves_nothing_running(monkeypatch: p
     monkeypatch.setattr(entry, "ClientSession", no_session)
     with pytest.raises(InputError):
         entry.build_session(parse_settings([]), None, None, Refusing())  # type: ignore[arg-type]
+
+
+def test_the_portable_capture_notices_a_new_resolution(monkeypatch: pytest.MonkeyPatch) -> None:
+    import mss
+
+    from openskydive.client.capture import CaptureError, portable
+
+    layout = {"width": 1920}
+
+    class FakeMss:
+        @property
+        def monitors(self) -> list[dict[str, int]]:
+            monitor = {"left": 0, "top": 0, "width": layout["width"], "height": 1080}
+            return [monitor, monitor]
+
+        def grab(self, area: dict[str, int]) -> object:
+            raise AssertionError("not reached")
+
+        def close(self) -> None:
+            pass
+
+        def __enter__(self) -> FakeMss:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            pass
+
+    monkeypatch.setattr(mss, "MSS", FakeMss)
+    monkeypatch.setattr(portable, "_LAYOUT_CHECK_SECONDS", 0.0)
+    source = portable.PortableScreenSource(fps=1000, display=0)
+    layout["width"] = 2560
+    with pytest.raises(CaptureError, match="display changed"):
+        source.grab()
