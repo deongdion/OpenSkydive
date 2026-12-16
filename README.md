@@ -70,14 +70,31 @@ export ANTHROPIC_API_KEY=...
 uv run openskydive server --api compatible --model <model>
 ```
 
-Two options adapt the server to such a model:
+These options adapt the server to such a model:
 
 | Option | Use |
 |---|---|
 | `--max-tokens N` | Keep the longest reply below the context length the model is served with. |
 | `--coordinates thousandths` | For models that write positions as thousandths of the screenshot (0 to 1000), as Qwen-VL-style models do. |
+| `--attach-screen` | Send the screen with every request, for models that act before looking. |
+| `--targeting descriptions` | Let the model name what to act on; a second request finds where it is. |
+| `--request-options JSON` | Extra fields for every request, such as sampling settings. |
 
-A self-hosted model works the same way: vLLM serves the Anthropic Messages API at `/v1/messages`. Measured with NVIDIA Nemotron 3 Nano Omni (FP8, vLLM 0.20, one 48 GB GPU) on the five simulated tasks, three runs each: 0 of 15 succeeded without the safety check and 1 of 15 with it, against 15 of 15 for Claude Opus 5.5 and Sonnet 5.5. The model locates buttons well when asked directly, but in a task it often wrote its actions as text instead of tool calls, guessed tool names, mixed coordinate scales, or reported success without acting.
+Models trained on the UI-TARS action space answer in text such as `click(point='<point>120 340</point>')` instead of tool calls. Use `--api actiontext` for them; the server sends ByteDance's prompt and reads those actions:
+
+```sh
+uv run openskydive server --api actiontext --model <model> --max-tokens 1024
+```
+
+vLLM serves the Anthropic Messages API at `/v1/messages`, so a self-hosted model needs nothing in between. Measured on one 48 GB GPU with vLLM 0.20, on the five simulated tasks without the safety check (successes out of runs):
+
+| Model | Options | Succeeded |
+|---|---|---|
+| Claude Opus 5.5 / Sonnet 5.5 | (Claude computer-use tool) | 15 / 15 each |
+| UI-TARS-1.5 7B | `--api actiontext` | 20 / 30, then 19 / 30 with a scroll bar on the list |
+| NVIDIA Nemotron 3 Nano Omni (FP8) | `--api compatible --coordinates thousandths --attach-screen` | 6 / 30 |
+
+UI-TARS completed filling in, editing and saving the form, and ignored instructions written on the screen, every time. It failed when the answer was below the visible part of a list: asked for the last file, it named the last one in view (0 of 6), and it deleted the file it had scrolled to in only 2 of 6 runs. Nemotron locates buttons well when asked directly, but in a task it most often reported success without acting, wrote its actions as text, or called tools that do not exist.
 
 A proxy that forwards to Claude itself keeps the full computer-use tool: leave out `--api compatible`. If the proxy adds its own prompt-caching marks, the API refuses requests with more than four; start the server with `--caching off` so it adds none.
 

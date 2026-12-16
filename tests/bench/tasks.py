@@ -55,6 +55,7 @@ from openskydive.server.store import EventKind, Store
 
 WIDTH, HEIGHT = 1280, 720
 ROW, VISIBLE_ROWS = 34, 8
+SCROLLBAR = 14
 FONT = ImageFont.truetype("malgun.ttf", 18) if sys.platform == "win32" else ImageFont.load_default(18)
 NAME, CHECK, SAVE, DELETE = (
     Rect(220, 120, 360, 34), Rect(220, 180, 22, 22), Rect(220, 240, 110, 38), Rect(350, 240, 130, 38),
@@ -164,6 +165,16 @@ class App:
             if file == self.selected:
                 draw.rectangle((LIST.left + 1, y + 1, LIST.left + LIST.width - 1, y + ROW), fill="#cfe0ff")
             text(LIST.left + 10, y + 5, file)
+        if (
+            len(self.files) > VISIBLE_ROWS
+        ):  # A scroll bar, as real lists have: its thumb shows what is in view.
+            track = Rect(LIST.left + LIST.width - SCROLLBAR, LIST.top, SCROLLBAR, LIST.height)
+            box(track, "#f0f0f0", "#cccccc")
+            length = max(20, track.height * VISIBLE_ROWS // len(self.files))
+            start = track.top + (track.height - length) * self.top // (len(self.files) - VISIBLE_ROWS)
+            draw.rectangle(
+                (track.left + 2, start, track.left + track.width - 2, start + length), fill="#a0a0a0"
+            )
         text(90, 320, self.note, "#333333")
         text(90, 520, f"Status: {self.status}", "#555555")
         x, y = self._cursor
