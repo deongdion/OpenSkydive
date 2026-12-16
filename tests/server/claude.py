@@ -678,3 +678,31 @@ async def test_a_computer_use_model_is_driven_over_chat_completions(unused_tcp_p
     (report,) = bodies[2]["messages"]
     assert [part["type"] for part in report["content"]] == ["image_url", "text"]
     assert "Click the right edge." in report["content"][1]["text"]
+
+
+def test_a_square_grid_is_read_against_the_longer_side() -> None:
+    """Qwen3.8 on Groq answers in thousandths of the longer side on both axes (measured)."""
+    conversation = computeruse.ComputerUseModel(
+        computeruse.ChatEndpoint("http://127.0.0.1:9/v1", ""),
+        ClaudeSettings("qwen", Effort.LOW, 256),
+        CoordinateScale.SQUARE,
+    ).new_conversation(Platform.WINDOWS)
+    assert isinstance(conversation, computeruse.ComputerUseConversation)
+    assert conversation.scale is CoordinateScale.SQUARE
+    # The middle of a 1280x720 picture: halfway across, and 360 of the longer side's 1280 down.
+    middle = computeruse.grid_point(499.5, 281, 1280, 720, CoordinateScale.SQUARE)
+    assert middle == Point(x=640, y=360)
+    assert computeruse.grid_point(499.5, 499.5, 1280, 720, CoordinateScale.THOUSANDTHS) == middle
+    with pytest.raises(ValueError, match="grid"):
+        computeruse.ComputerUseModel(
+            computeruse.ChatEndpoint("http://127.0.0.1:9/v1", ""),
+            ClaudeSettings("qwen", Effort.LOW, 256),
+            CoordinateScale.PIXELS,
+        )
+
+
+def test_a_short_retry_after_is_waited_out_and_a_long_one_is_not() -> None:
+    assert computeruse._retry_after("7") == 7
+    assert computeruse._retry_after("3600") is None  # A daily limit: fail now, not in an hour.
+    assert computeruse._retry_after(None) is None
+    assert computeruse._retry_after("Wed, 21 Oct 2026 07:28:00 GMT") is None

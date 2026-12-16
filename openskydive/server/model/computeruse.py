@@ -14,11 +14,13 @@ import asyncio
 import base64
 import contextlib
 import json
+import logging
 import os
 import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from importlib.metadata import version
 from typing import Any
 
 import aiohttp
@@ -56,6 +58,10 @@ from .base import (
     Usage,
 )
 from .claude import IMAGE_LIMITS, ClaudeSettings
+from .toolset import CoordinateScale
+
+log = logging.getLogger(__name__)
+
 
 _ACTIONS_HELP = """
 * `key`: Performs key down presses on the arguments passed in order, then performs key releases in reverse order.
@@ -191,6 +197,7 @@ _KEPT_TURNS = 4
 _MAX_NOTCHES = 15
 """PyAutoGUI scrolls by `pixels` wheel clicks; larger requests overshoot a list."""
 _DEFAULT_WAIT_S = 5
+_USER_AGENT = f"openskydive/{version('openskydive')}"
 _TIMEOUT_S = 300.0
 _ATTEMPTS = 3
 """Tries for a request the server could not answer (a 5xx or a broken connection), with growing pauses."""
@@ -219,6 +226,15 @@ def _typed(text: str) -> tuple[Step, ...]:
         if line:
             steps.append(Step(TypeText(), line))
     return tuple(steps)
+
+
+def grid_point(x: float, y: float, width: int, height: int, scale: CoordinateScale) -> Point:
+    """A point the model wrote on its grid, in pixels of the screenshot it saw."""
+    across, down = (width, height) if scale is CoordinateScale.THOUSANDTHS else (max(width, height),) * 2
+    return Point(
+        x=min(max(round(x * across / _GRID), 0), width - 1),
+        y=min(max(round(y * down / _GRID), 0), height - 1),
+    )
 
 
 def parse(reply: str, to_screen: Callable[[float, float], Point]) -> Parsed:
@@ -303,6 +319,19 @@ def parse(reply: str, to_screen: Callable[[float, float], Point]) -> Parsed:
             raise ActionTextError(f"there is no action named {name!r}")
 
 
+_LONGEST_WAIT_S = 90.0
+"""The longest `retry-after` waited out; a longer one, as for a daily limit, fails the request."""
+
+
+def _retry_after(value: str | None) -> float | None:
+    """Seconds to wait before trying again, when the server says and it is not too long."""
+    try:
+        seconds = float(value) if value is not None else None
+    except ValueError:
+        return None
+    return seconds if seconds is not None and 0 <= seconds <= _LONGEST_WAIT_S else None
+
+
 @dataclass(frozen=True, slots=True)
 class ChatEndpoint:
     """An OpenAI-style chat completions server; `base_url` ends with the API version, as in `.../v1`."""
@@ -316,7 +345,10 @@ class ChatEndpoint:
         return cls(base.rstrip("/"), os.environ.get("OPENAI_API_KEY") or None) if base else None
 
     async def complete(self, body: dict[str, Any]) -> dict[str, Any]:
-        headers = {"authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        # Some providers (Groq) turn away the HTTP library's default User-Agent.
+        headers = {"user-agent": _USER_AGENT}
+        if self.api_key:
+            headers["authorization"] = f"Bearer {self.api_key}"
         timeout = aiohttp.ClientTimeout(total=_TIMEOUT_S)
         for attempt in range(1, _ATTEMPTS + 1):
             try:
@@ -331,7 +363,14 @@ class ChatEndpoint:
                     if response.status in (401, 403):
                         raise ModelError(ErrorCode.MODEL_AUTHENTICATION, "the model rejected the credentials")
                     if response.status == 429:
-                        raise ModelError(ErrorCode.MODEL_RATE_LIMITED, "the model's rate limit was reached")
+                        wait = _retry_after(response.headers.get("retry-after"))
+                        if wait is None or attempt == _ATTEMPTS:
+                            raise ModelError(
+                                ErrorCode.MODEL_RATE_LIMITED, "the model's rate limit was reached"
+                            )
+                        log.info("rate limited; trying again in %.0f s", wait)
+                        await asyncio.sleep(wait)
+                        continue
                     if response.status < 500:
                         raise ModelError(
                             ErrorCode.MODEL_REJECTED, f"the model rejected the request: {detail}"
@@ -366,6 +405,7 @@ class _Turn:
 class ComputerUseConversation:
     endpoint: ChatEndpoint
     settings: ClaudeSettings
+    scale: CoordinateScale = CoordinateScale.THOUSANDTHS
     requests: list[str] = field(default_factory=list)
     screen: bytes | None = None
     notes: list[str] = field(default_factory=list)
@@ -452,9 +492,7 @@ class ComputerUseConversation:
         width, height = png_size(self.screen)
 
         def to_screen(x: float, y: float) -> Point:
-            px = min(max(round(x * width / _GRID), 0), width - 1)
-            py = min(max(round(y * height / _GRID), 0), height - 1)
-            return Point(x=px, y=py)
+            return grid_point(x, y, width, height, self.scale)
 
         text, usage = await self._complete(self._messages())
         self.notes = []
@@ -492,13 +530,21 @@ def _call_id() -> str:
 
 
 class ComputerUseModel:
-    def __init__(self, endpoint: ChatEndpoint, settings: ClaudeSettings) -> None:
+    def __init__(
+        self,
+        endpoint: ChatEndpoint,
+        settings: ClaudeSettings,
+        scale: CoordinateScale = CoordinateScale.THOUSANDTHS,
+    ) -> None:
+        if scale is CoordinateScale.PIXELS:
+            raise ValueError("computer_use models write points on a grid, not in pixels")
         self._endpoint = endpoint
         self._settings = settings
+        self._scale = scale
 
     @property
     def image_limits(self) -> ImageLimits:
         return IMAGE_LIMITS
 
     def new_conversation(self, platform: Platform) -> Conversation:
-        return ComputerUseConversation(self._endpoint, self._settings)
+        return ComputerUseConversation(self._endpoint, self._settings, self._scale)

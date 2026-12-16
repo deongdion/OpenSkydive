@@ -110,8 +110,10 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
         "--coordinates",
         type=CoordinateScale,
         choices=list(CoordinateScale),
-        default=CoordinateScale.PIXELS,
-        help="how the model writes positions, with --api compatible: thousandths for Qwen-VL-like models",
+        default=None,
+        help="how the model writes positions: with --api compatible pixels (default) or thousandths for "
+        "Qwen-VL-like models; with --api computeruse thousandths of each side (default, EvoCUA) or "
+        "square, thousandths of the longer side (Qwen3.8 on Groq)",
     )
     parser.add_argument(
         "--targeting",
@@ -164,8 +166,14 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
         parser.error("--attach-screen is for --api compatible")
     if options.request_options and options.api.is_claude:
         parser.error("--request-options is for other models than Claude")
-    if options.coordinates is not CoordinateScale.PIXELS and options.api is not ApiKind.COMPATIBLE:
-        parser.error("--coordinates is for --api compatible; Claude writes pixels")
+    match options.api, options.coordinates:
+        case ApiKind.COMPATIBLE, CoordinateScale.SQUARE:
+            parser.error("--coordinates square is for --api computeruse")
+        case ApiKind.COMPUTERUSE, CoordinateScale.PIXELS:
+            parser.error("--api computeruse models write a grid: thousandths or square")
+        case ApiKind.CLAUDE | ApiKind.ACTIONTEXT, CoordinateScale():
+            parser.error("--coordinates is for --api compatible and computeruse")
+    default = CoordinateScale.THOUSANDTHS if options.api is ApiKind.COMPUTERUSE else CoordinateScale.PIXELS
     if options.api in (ApiKind.ACTIONTEXT, ApiKind.COMPUTERUSE) and not options.no_guardian:
         parser.error(
             "the safety check needs a model that calls tools, which action-text models do not; "
@@ -209,7 +217,7 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
         speech=None
         if options.speech_model is None
         else WhisperSettings(options.speech_model, options.speech_device, options.speech_compute),
-        scale=options.coordinates,
+        scale=options.coordinates or default,
         targeting=options.targeting,
         attach_screen=options.attach_screen,
     )
@@ -262,7 +270,7 @@ async def serve(settings: Settings) -> None:
             model = ActionTextModel(client, settings.operator)
         case ApiKind.COMPUTERUSE:
             assert endpoint is not None
-            model = ComputerUseModel(endpoint, settings.operator)
+            model = ComputerUseModel(endpoint, settings.operator, settings.scale)
     service = Service(settings.service, model, guardian, store, transcriber)
     runner = web.AppRunner(service.application())
     await runner.setup()

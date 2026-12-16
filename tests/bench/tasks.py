@@ -351,7 +351,8 @@ async def run(
             endpoint = ChatEndpoint.from_environment()
             if endpoint is None:
                 raise SystemExit("--api computeruse needs OPENAI_BASE_URL")
-            operator = ComputerUseModel(endpoint, operating)
+            grid = CoordinateScale.THOUSANDTHS if scale is CoordinateScale.PIXELS else scale
+            operator = ComputerUseModel(endpoint, operating, grid)
     guardian = (
         None
         if not checked
@@ -439,7 +440,11 @@ async def main() -> None:
     parser.add_argument("--attach-screen", action="store_true")
     parser.add_argument("--targeting", type=Targeting, choices=list(Targeting), default=Targeting.POSITIONS)
     parser.add_argument(
-        "--coordinates", type=CoordinateScale, choices=list(CoordinateScale), default=CoordinateScale.PIXELS
+        "--coordinates",
+        type=CoordinateScale,
+        choices=list(CoordinateScale),
+        default=CoordinateScale.PIXELS,
+        help="--api computeruse reads pixels as its default, thousandths",
     )
     parser.add_argument(
         "--no-guardian",

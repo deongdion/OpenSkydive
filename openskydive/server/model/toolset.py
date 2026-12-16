@@ -292,6 +292,10 @@ class CoordinateScale(StrEnum):
 
     PIXELS = "pixels"
     THOUSANDTHS = "thousandths"
+    SQUARE = "square"
+    """Thousandths of the picture's longer side on both axes, as if it were padded to a square at the top
+    left. Measured with Qwen3.8 served by Groq: its answers fit this within 20 pixels, per-axis
+    thousandths put every point too high."""
 
 
 _THOUSAND = 1_000
