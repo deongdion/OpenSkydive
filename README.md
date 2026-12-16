@@ -147,3 +147,7 @@ uv run ruff check . && uv run mypy && uv run pytest
 | `tests/bench/` | Benchmarks (slow; `tasks.py` calls a paid model) |
 
 Tests that move the real mouse and keyboard run only with `OPENSKYDIVE_DESKTOP_TESTS=1`. Run them on a machine nobody is using.
+
+## License
+
+[MIT](LICENSE)

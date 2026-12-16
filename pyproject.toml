@@ -3,6 +3,8 @@ name = "openskydive"
 version = "0.1.0"
 description = "Computer-use client and server: live screen streaming in, guarded mouse and keyboard commands out."
 requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = [
     "aiohttp>=3.11",
     "anthropic>=2.5",
