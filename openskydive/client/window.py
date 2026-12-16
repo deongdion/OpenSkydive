@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import queue
+import time
 import tkinter as tk
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -48,6 +49,24 @@ class _Approval:
 PostToSession = Callable[[Callable[[ClientSession], None]], None]
 
 
+_ROOT_ATTEMPTS = 5
+_ROOT_RETRY_SECONDS = 0.2
+
+
+def _new_root() -> tk.Tk:
+    # Tcl reads its init.tcl at start. On Windows that read has failed with "couldn't read file ...:
+    # No error" (seen twice on CI runners), which fits a file briefly held by another process such
+    # as a virus scanner or a second Tcl starting at the same time. It has not been reproduced here.
+    for attempt in range(_ROOT_ATTEMPTS):
+        try:
+            return tk.Tk()
+        except tk.TclError as error:
+            if "init.tcl" not in str(error) or attempt == _ROOT_ATTEMPTS - 1:
+                raise
+            time.sleep(_ROOT_RETRY_SECONDS)
+    raise AssertionError("unreachable")
+
+
 class MainWindow:
     """Implements `SessionView`. Session callbacks arrive on another thread and are queued for Tk."""
 
@@ -55,7 +74,7 @@ class MainWindow:
         self._post = post
         self._updates: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
         self._approval: _Approval | None = None
-        self._root = root = tk.Tk()
+        self._root = root = _new_root()
         root.title("OpenSkydive")
         root.minsize(380, 320)
         root.columnconfigure(0, weight=1)

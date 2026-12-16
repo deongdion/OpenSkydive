@@ -130,3 +130,35 @@ def test_the_portable_capture_notices_a_new_resolution(monkeypatch: pytest.Monke
     layout["width"] = 2560
     with pytest.raises(CaptureError, match="display changed"):
         source.grab()
+
+
+def test_window_root_is_retried_when_tcl_cannot_read_its_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    import tkinter as tk
+
+    from openskydive.client import window
+
+    made: list[int] = []
+
+    def flaky() -> object:
+        made.append(1)
+        if len(made) < 3:
+            raise tk.TclError("Can't find a usable init.tcl in the following directories")
+        return "root"
+
+    monkeypatch.setattr(window.tk, "Tk", flaky)
+    monkeypatch.setattr(window, "_ROOT_RETRY_SECONDS", 0)
+    assert window._new_root() == "root"
+    assert len(made) == 3
+
+
+def test_window_root_other_errors_are_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    import tkinter as tk
+
+    from openskydive.client import window
+
+    def broken() -> object:
+        raise tk.TclError("no display name")
+
+    monkeypatch.setattr(window.tk, "Tk", broken)
+    with pytest.raises(tk.TclError, match="no display"):
+        window._new_root()
