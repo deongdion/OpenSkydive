@@ -158,12 +158,17 @@ class ClientSession:
             self._outbox.put_nowait(data)
 
     async def _write(self, socket: aiohttp.ClientWebSocketResponse) -> None:
-        while True:
-            item = await self._outbox.get()
-            if isinstance(item, str):
-                await socket.send_str(item)
-            else:
-                await socket.send_bytes(item)
+        try:
+            while True:
+                item = await self._outbox.get()
+                if isinstance(item, str):
+                    await socket.send_str(item)
+                else:
+                    await socket.send_bytes(item)
+        except (aiohttp.ClientError, ConnectionError) as error:
+            # Closing ends the reader too, which then reconnects; otherwise results would pile up unsent.
+            log.info("could not send: %s", error)
+            await socket.close()
 
     # Connection
 
@@ -212,6 +217,9 @@ class ClientSession:
         try:
             self._send(SessionStart(platform=current_platform(), resume_session_id=self._session_id))
             async for message in socket:
+                if message.type is aiohttp.WSMsgType.ERROR:
+                    # Includes a missing pong: the network is gone but nothing closed the socket.
+                    raise ConnectionError(f"the connection failed: {message.data}")
                 if message.type is not aiohttp.WSMsgType.TEXT:
                     raise FatalConnectionError("the server sent an unexpected kind of message")
                 try:
@@ -272,6 +280,7 @@ class ClientSession:
 
     def _finished(self, outcome: TurnOutcome) -> None:
         self._busy = False
+        self.executor.release()
         self._video.stop()
         self._view.state_changed(ConnectionState.READY)
         self._view.turn_finished(outcome)

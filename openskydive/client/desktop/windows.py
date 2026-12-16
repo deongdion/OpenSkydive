@@ -241,6 +241,9 @@ class WindowsInput:
         elif chord.key is not None:
             # With other modifiers "S" means the S key; alone it means a capital letter.
             character = chord.key.lower() if codes else chord.key
+            if len(character) != 1 or ord(character) > 0xFFFF:
+                # VkKeyScanEx takes one UTF-16 unit; such characters can only be typed as text.
+                raise UnmappedKeyError(f"no key types {character!r}; type it as text instead")
             thread = user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), None)
             found = user32.VkKeyScanExW(character, user32.GetKeyboardLayout(thread))
             if found == -1:

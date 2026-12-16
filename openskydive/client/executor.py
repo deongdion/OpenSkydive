@@ -155,6 +155,11 @@ class CommandExecutor:
         while not self._queue.empty():
             pending = self._queue.get_nowait()
             self._finish(pending.begin, _skip(ReasonCode.STOPPED, "the user stopped the task"))
+        # Also when a command is still running: it may wait for something that will never come.
+        self._release_all()
+
+    def release(self) -> None:
+        """Let go of keys and buttons a finished task left held."""
         if self._current is None:
             self._release_all()
 
@@ -172,8 +177,9 @@ class CommandExecutor:
             self._current = begin.command
             self._interrupted.clear()
             outcome: _NotDone | None = None
+            cursor: Point | None = None
             try:
-                await self._execute(pending)
+                cursor = await self._execute(pending)
             except _NotDone as error:
                 outcome = error
             except UnmappedKeyError as error:
@@ -181,19 +187,19 @@ class CommandExecutor:
             except (InputError, CaptureError) as error:
                 log.warning("command %s failed: %s", begin.command.kind, error)
                 outcome = _NotDone(CommandStatus.FAILED, ReasonCode.EXECUTION_FAILED, str(error))
+            except Exception as error:
+                # Whatever it was, this command failed; the next ones must still get their turn.
+                log.exception("command %s failed unexpectedly", begin.command.kind)
+                outcome = _NotDone(CommandStatus.FAILED, ReasonCode.EXECUTION_FAILED, repr(error))
             finally:
                 self._current = None
             if outcome is not None:
                 self._failed_batch = begin.batch_id
                 self._release_all()
-            self._finish(begin, outcome)
+            self._finish(begin, outcome, cursor)
 
-    def _finish(self, begin: CommandBegin, outcome: _NotDone | None) -> None:
+    def _finish(self, begin: CommandBegin, outcome: _NotDone | None, cursor: Point | None = None) -> None:
         self._pending.pop(begin.command_id, None)
-        cursor = None
-        if outcome is None and isinstance(begin.command, ReadCursor):
-            frame = self._ledger.find(begin.seen_frame)
-            cursor = frame.from_desktop(*self._backend.cursor()) if frame else None
         self._send_result(
             CommandResult(
                 command_id=begin.command_id,
@@ -226,11 +232,12 @@ class CommandExecutor:
             raise _skip(ReasonCode.PROTECTED_WINDOW, "the keyboard focus is in the OpenSkydive window")
         return frame
 
-    async def _execute(self, pending: _Pending) -> None:
+    async def _execute(self, pending: _Pending) -> Point | None:
+        """Returns the cursor position for `ReadCursor`."""
         command = pending.begin.command
         frame = self._admit(pending.begin)
         if not isinstance(command, TypeText):
-            await pending.ready.wait()
+            await self._until_ready(pending)
         match command:
             case Move(to=to):
                 await self._move(self._locate(frame, to))
@@ -270,7 +277,18 @@ class CommandExecutor:
                 png = await asyncio.to_thread(self._inspect, frame, region)
                 self._send_inspection(pending.begin.command_id, png)
             case ReadCursor():
-                pass
+                return frame.from_desktop(*self._backend.cursor())
+        return None
+
+    async def _until_ready(self, pending: _Pending) -> None:
+        ready = asyncio.ensure_future(pending.ready.wait())
+        stopped = asyncio.ensure_future(self._interrupted.wait())
+        try:
+            await asyncio.wait({ready, stopped}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            ready.cancel()
+            stopped.cancel()
+        self._check_interrupted()
 
     # Steps
 

@@ -14,6 +14,7 @@ if sys.platform != "win32":
 
 from openskydive.client.capture import open_screen
 from openskydive.client.connection import ConnectionState
+from openskydive.client.desktop import UnmappedKeyError
 from openskydive.client.desktop import windows as win
 from openskydive.client.window import MainWindow
 from openskydive.protocol.keys import KeyChord
@@ -97,3 +98,8 @@ def test_fast_capture_can_be_reopened() -> None:
         kinds.append(type(source))
         source.close()
     assert len(set(kinds)) == 1
+
+
+def test_a_character_outside_the_basic_plane_is_not_a_key() -> None:
+    with pytest.raises(UnmappedKeyError):
+        win.WindowsInput().resolve(KeyChord(key="\U0001f600"))

@@ -236,6 +236,8 @@ async def start(tmp_path: Path) -> AsyncIterator[Callable[..., object]]:
         guardian: Guardian | None = None,
         token: str = TOKEN,
         desktop: Desktop | None = None,
+        url: str | None = None,
+        heartbeat: float = 5,
     ) -> System:
         model = ScriptedModel(list(script))
         store = Store(tmp_path / "record.sqlite3")
@@ -254,11 +256,11 @@ async def start(tmp_path: Path) -> AsyncIterator[Callable[..., object]]:
         site = web.TCPSite(runner, "127.0.0.1", 0)
         await site.start()
         port = runner.addresses[0][1]
-        url = f"http://127.0.0.1:{port}/v1/session"
+        url = url or f"http://127.0.0.1:{port}/v1/session"
         chosen = desktop or Desktop(FakeScreen, FakeInput())
         screen, activity, view = chosen.open_source(), UserActivity(), RecordingView()
         client = ClientSession(
-            connection=ConnectionSettings(url, token, heartbeat=5, retry_base=0.05, retry_max=0.2),
+            connection=ConnectionSettings(url, token, heartbeat=heartbeat, retry_base=0.05, retry_max=0.2),
             video=VideoSettings(fps=30, qp=23, preset="veryfast", max_unacknowledged=2, reopen_delay=0.05),
             inputs=InputSettings(
                 pointer_speed=20_000, pointer_interval=0.002, press_seconds=0.002, text_chunk=4

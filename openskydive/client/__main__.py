@@ -55,9 +55,25 @@ class ConsoleView:
 def build_session(
     settings: Settings, view: SessionView, backend: InputBackend, monitor: ActivityMonitor
 ) -> ClientSession:
-    """Must run inside the event loop that will run the session."""
+    """Must run inside the event loop that will run the session.
+
+    The monitor starts first: when it cannot (a missing permission, the stop shortcut already taken),
+    nothing else has been started that would need to be cleaned up.
+    """
     activity = UserActivity()
     loop = asyncio.get_running_loop()
+    started: list[ClientSession] = []
+
+    def on_action(action: UserAction) -> None:
+        activity.record(action)
+        if started:
+            started[0].executor.user_acted(action)
+
+    def on_stop() -> None:
+        if started:
+            loop.call_soon_threadsafe(started[0].stop)
+
+    monitor.start(on_action, on_stop)
     session = ClientSession(
         connection=settings.connection,
         video=settings.video,
@@ -68,12 +84,7 @@ def build_session(
         activity=activity,
         view=view,
     )
-
-    def on_action(action: UserAction) -> None:
-        activity.record(action)
-        session.executor.user_acted(action)
-
-    monitor.start(on_action, lambda: loop.call_soon_threadsafe(session.stop))
+    started.append(session)
     return session
 
 
@@ -110,7 +121,13 @@ def _run_window(settings: Settings) -> None:
 
     async def serve() -> None:
         nonlocal session
-        session = build_session(settings, window, backend, monitor)
+        try:
+            session = build_session(settings, window, backend, monitor)
+        except InputError as error:
+            # Otherwise the window would wait for a connection that never starts.
+            window.failed(f"OpenSkydive cannot start: {error}")
+            window.state_changed(ConnectionState.CLOSED)
+            return
         await session.run()
 
     task = loop.create_task(serve())

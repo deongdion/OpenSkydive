@@ -79,3 +79,21 @@ def test_protocol_command_prints_the_schemas(capsys: pytest.CaptureFixture[str])
     printed = json.loads(capsys.readouterr().out)
     assert set(printed) == {"client", "server"}
     assert "oneOf" in json.dumps(printed["client"]) or "anyOf" in json.dumps(printed["client"])
+
+
+async def test_a_monitor_that_cannot_start_leaves_nothing_running(monkeypatch: pytest.MonkeyPatch) -> None:
+    from openskydive.client import __main__ as entry
+    from openskydive.client.config import parse_settings
+    from openskydive.client.desktop import InputError
+
+    class Refusing:
+        def start(self, on_action: object, on_stop: object) -> None:
+            raise InputError("the stop shortcut is taken by another program")
+
+    def no_session(**_: object) -> None:
+        raise AssertionError("a session was started before the monitor")
+
+    monkeypatch.setenv("OPENSKYDIVE_TOKEN", "t")
+    monkeypatch.setattr(entry, "ClientSession", no_session)
+    with pytest.raises(InputError):
+        entry.build_session(parse_settings([]), None, None, Refusing())  # type: ignore[arg-type]

@@ -9,7 +9,7 @@ import aiohttp
 from harness import TOKEN, ScriptedGuardian, acts, says
 
 from openskydive.client.connection import ConnectionState
-from openskydive.protocol.commands import Click, HoldKey, Point, PressKey
+from openskydive.protocol.commands import ButtonDown, Click, HoldKey, Point, PressKey
 from openskydive.protocol.messages import CommandBegin, CommandReady, TurnOutcome
 from openskydive.server.model.base import Perform, Step, TakeScreenshot, Verdict
 
@@ -133,3 +133,40 @@ async def test_an_unexpected_capture_error_does_not_end_the_video(start) -> None
 
     system.screen.grab = failing
     assert await system.ask("go") is TurnOutcome.COMPLETED
+
+
+async def test_a_button_held_at_the_end_of_a_turn_is_released(start) -> None:
+    system = await start(LOOK, acts(do("a", ButtonDown())), says("done"))
+    assert await system.ask("go") is TurnOutcome.COMPLETED
+    await until(lambda: system.input.events and system.input.events[-1][0] == "up")
+
+
+async def test_a_silent_server_is_reconnected_to(start) -> None:
+    """Wi-Fi drops or a laptop sleeps: no pong comes back, and nothing closes the socket."""
+    from aiohttp import web
+
+    attempts = 0
+    released = asyncio.Event()
+
+    async def mute(request: web.Request) -> web.WebSocketResponse:
+        nonlocal attempts
+        attempts += 1
+        socket = web.WebSocketResponse(autoping=False)
+        await socket.prepare(request)
+        await released.wait()
+        return socket
+
+    app = web.Application()
+    app.router.add_get("/v1/session", mute)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "127.0.0.1", 0).start()
+    url = f"http://127.0.0.1:{runner.addresses[0][1]}/v1/session"
+    system = await start(url=url, heartbeat=0.2)
+    try:
+        await until(lambda: attempts >= 2)
+        assert not system.view.failures
+    finally:
+        released.set()
+        await system.quit()
+        await runner.cleanup()
