@@ -39,7 +39,14 @@ class UserActivity:
     def __init__(self) -> None:
         self._last: dict[UserAction, int] = {}
         self._pressed = False
+        self._excused_us = -1
         self._lock = threading.Lock()
+
+    def excuse(self) -> None:
+        """Input so far no longer interrupts commands: the person approved what comes next, and reaching
+        the approval card took the mouse or keyboard."""
+        with self._lock:
+            self._excused_us = now_us()
 
     def record(self, action: UserAction) -> None:
         with self._lock:
@@ -60,4 +67,5 @@ class UserActivity:
         with self._lock:
             if actions and self._pressed:
                 return True
+            since_us = max(since_us, self._excused_us + 1)
             return any(self._last.get(action, -1) >= since_us for action in actions)

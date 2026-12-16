@@ -250,6 +250,12 @@ class App:
     def owns_point(self, x: int, y: int) -> bool:
         return False
 
+    def remember_focus(self) -> None:
+        pass
+
+    def restore_focus(self) -> None:
+        pass
+
     def owns_focus(self) -> bool:
         return False
 

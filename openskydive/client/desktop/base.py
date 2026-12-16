@@ -48,6 +48,14 @@ class InputBackend(Protocol):
         """Whether key strokes would go to this process."""
         ...
 
+    def remember_focus(self) -> None:
+        """Note the application that has the keyboard, unless it is this one, for `restore_focus`."""
+        ...
+
+    def restore_focus(self) -> None:
+        """Give the keyboard back to the remembered application, as clicking this window took it."""
+        ...
+
     def refuses_point(self, x: int, y: int) -> bool:
         """Whether the window there would drop synthetic input without any error (Windows: it runs with
         higher privileges than this process)."""

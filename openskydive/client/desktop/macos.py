@@ -102,6 +102,7 @@ class MacInput:
             raise InputError("grant Accessibility access in System Settings, then start the client again")
         self._source = Q.CGEventSourceCreate(Q.kCGEventSourceStateHIDSystemState)
         self._flags = 0
+        self._focus: Any = None
 
     def _post(self, event: Any) -> None:
         if event is None:
@@ -177,6 +178,15 @@ class MacInput:
 
     def owns_point(self, x: int, y: int) -> bool:
         return _topmost_owner(x, y) == os.getpid()
+
+    def remember_focus(self) -> None:
+        application = NSWorkspace.sharedWorkspace().frontmostApplication()
+        if application is not None and application.processIdentifier() != os.getpid():
+            self._focus = application
+
+    def restore_focus(self) -> None:
+        if self._focus is not None and not self._focus.isTerminated():
+            self._focus.activateWithOptions_(0)
 
     def refuses_point(self, x: int, y: int) -> bool:
         return False

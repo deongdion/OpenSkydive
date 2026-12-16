@@ -96,6 +96,11 @@ _WAIT_MS = 5_000
 """`wait()` is documented as five seconds."""
 _KEPT_PICTURES = 5
 """Screenshots kept in the history; ByteDance's OSWorld agent keeps five."""
+_OWN_WINDOW = (
+    "(The OpenSkydive window on the screen shows this instruction. It is not part of the task: "
+    "do the task in the other applications.)"
+)
+"""Without it the model took the window for the app to work in and typed the instruction into it."""
 _PNG_SIZE = struct.Struct(">II")
 _ACTION = re.compile(r"Action:\s*(.+)", re.DOTALL)
 _THOUGHT = re.compile(r"Thought:\s*(.+?)(?=\s*Action:|\Z)", re.DOTALL)
@@ -260,7 +265,9 @@ class ActionTextConversation:
     def _messages(self) -> list[BetaMessageParam]:
         """The prompt, then each earlier screenshot (the latest few) and reply, then the screen now."""
         assert self.screen is not None
-        instruction = PROMPT.format(language=self.language.value, instruction="\n".join(self.requests))
+        instruction = PROMPT.format(
+            language=self.language.value, instruction="\n".join([*self.requests, _OWN_WINDOW])
+        )
         messages: list[BetaMessageParam] = []
         asking: list[BetaContentBlockParam] = [text_block(instruction)]
         pictured = len(self.history) - (_KEPT_PICTURES - 1)

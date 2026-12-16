@@ -317,6 +317,23 @@ async def test_blocked_action_runs_only_after_approval(start) -> None:
     assert guardian.questions[1].requests == ("mail it", "again")
 
 
+async def test_reaching_the_approval_card_does_not_cancel_what_was_approved(start) -> None:
+    """Clicking Allow is the person using the mouse; the approved command must still run, in the
+    application that had the keyboard before."""
+    guardian = ScriptedGuardian([Verdict(False, "Send the mail", "Sending cannot be undone.")])
+    system = await start(LOOK, acts(do("a", Click(at=Point(x=5, y=5)))), says("sent"), guardian=guardian)
+
+    system.client.request("mail it")
+    check = await asyncio.wait_for(system.view.approvals.get(), 5)
+    system.user_does(UserAction.POINTER_MOVE)
+    system.user_does(UserAction.POINTER_BUTTON)
+    system.user_does(UserAction.POINTER_RELEASE)
+    system.client.decide(check, True)
+    assert await system.outcome() is TurnOutcome.COMPLETED
+    assert system.input.focus == ["remember", "restore"]
+    assert len(system.input.events) == 2
+
+
 async def test_looking_and_pointing_need_no_safety_check(start) -> None:
     guardian = ScriptedGuardian([])
     system = await start(LOOK, acts(do("a", Move(to=Point(x=5, y=5)))), says("ok"), guardian=guardian)

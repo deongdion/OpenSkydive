@@ -163,6 +163,11 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
         parser.error("--request-options is for other models than Claude")
     if options.coordinates is not CoordinateScale.PIXELS and options.api is not ApiKind.COMPATIBLE:
         parser.error("--coordinates is for --api compatible; Claude writes pixels")
+    if options.api is ApiKind.ACTIONTEXT and not options.no_guardian:
+        parser.error(
+            "the safety check needs a model that calls tools, which action-text models do not; "
+            "add --no-guardian to run without it"
+        )
     if options.model is None and not options.api.is_claude:
         parser.error("--api compatible needs --model")
 

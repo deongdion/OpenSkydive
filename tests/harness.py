@@ -69,6 +69,7 @@ class FakeScreen:
 class FakeInput:
     position: tuple[int, int] = (0, 0)
     events: list[tuple[object, ...]] = field(default_factory=list)
+    focus: list[str] = field(default_factory=list)
     typed: str = ""
     own_focus: bool = False
     own_area: Rect | None = None
@@ -105,6 +106,12 @@ class FakeInput:
 
     def owns_point(self, x: int, y: int) -> bool:
         return self.own_area is not None and self.own_area.contains(x, y)
+
+    def remember_focus(self) -> None:
+        self.focus.append("remember")
+
+    def restore_focus(self) -> None:
+        self.focus.append("restore")
 
     def owns_focus(self) -> bool:
         return self.own_focus

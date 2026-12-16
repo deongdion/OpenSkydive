@@ -177,6 +177,8 @@ user32.SendInput.restype = wintypes.UINT
 user32.WindowFromPoint.argtypes = [wintypes.POINT]
 user32.WindowFromPoint.restype = wintypes.HWND
 user32.GetForegroundWindow.restype = wintypes.HWND
+user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+user32.IsWindow.argtypes = [wintypes.HWND]
 user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
 user32.GetKeyboardLayout.restype = wintypes.HKL
 user32.VkKeyScanExW.argtypes = [wintypes.WCHAR, wintypes.HKL]
@@ -328,6 +330,8 @@ def _outranks_this_process(window: int | None) -> bool:
 
 
 class WindowsInput:
+    _focus: int | None = None
+
     def cursor(self) -> tuple[int, int]:
         point = wintypes.POINT()
         if not user32.GetCursorPos(ctypes.byref(point)):
@@ -391,6 +395,16 @@ class WindowsInput:
 
     def owns_focus(self) -> bool:
         return _is_own_window(user32.GetForegroundWindow())
+
+    def remember_focus(self) -> None:
+        window = user32.GetForegroundWindow()
+        if window and not _is_own_window(window):
+            self._focus = window
+
+    def restore_focus(self) -> None:
+        # Allowed: this process has the foreground, the person having just clicked its window.
+        if self._focus is not None and user32.IsWindow(self._focus):
+            user32.SetForegroundWindow(self._focus)
 
     def refuses_point(self, x: int, y: int) -> bool:
         return _outranks_this_process(_window_at(x, y))

@@ -124,6 +124,7 @@ class ClientSession:
         self._settings = connection
         self._view = view
         self.activity = activity
+        self._backend = backend
         self._loop = asyncio.get_running_loop()
         self._ledger = FrameLedger(ledger_capacity)
         self._video = VideoPipeline(open_source, video, self._ledger, self._frame_ready)
@@ -232,6 +233,9 @@ class ClientSession:
             self._send(TurnCancel())
 
     def decide(self, check_id: str, approved: bool) -> None:
+        if approved:
+            self.activity.excuse()
+            self._backend.restore_focus()
         self._send(SafetyDecision(check_id=check_id, approved=approved))
 
     # Outgoing
@@ -365,6 +369,7 @@ class ClientSession:
             case AssistantText(text=text, final=final):
                 self._view.assistant_said(text, final)
             case SafetyFinished(outcome=SafetyOutcome.BLOCKED):
+                self._backend.remember_focus()
                 self._view.approval_needed(message.check_id, message.action, message.explanation)
             case SafetyStarted() | SafetyFinished() | TurnStarted():
                 pass
