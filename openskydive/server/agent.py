@@ -170,14 +170,19 @@ class Agent:
     def _trusted_now(self) -> tuple[str, ...]:
         return tuple(text for text, _ in self._trusted)
 
-    def _take_requests(self) -> None:
-        if self._waiting:
-            self._forget_approvals()
+    async def _take_requests(self) -> None:
+        if not self._waiting:
+            return
+        self._forget_approvals()
         for request in self._waiting:
             self._conversation.add_request(request.text)
             self._trust(request.text)
             self._revision = request.revision
         self._waiting.clear()
+        if self._conversation.wants_screen:
+            shot = await self._desktop.screenshot(self._last_action_us)
+            self._seen_frame = shot.sequence
+            self._conversation.add_screen(shot.png)
 
     async def run_turn(self) -> TurnOutcome:
         try:
@@ -187,7 +192,7 @@ class Agent:
 
     async def _turn(self) -> TurnOutcome:
         for _ in range(self._step_limit):
-            self._take_requests()
+            await self._take_requests()
             reply, declined = await self._exchange()
             if reply.stop is StopKind.ACTIONS:
                 if reply.text:

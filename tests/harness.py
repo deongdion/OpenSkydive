@@ -156,6 +156,12 @@ class ScriptedModel:
     def add_request(self, text: str) -> None:
         self.requests.append(text)
 
+    wants_screen: bool = False
+    screens: int = 0
+
+    def add_screen(self, png: bytes) -> None:
+        self.screens += 1
+
     def note_stopped(self) -> None:
         self.stops += 1
 

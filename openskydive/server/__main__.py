@@ -59,6 +59,7 @@ class Settings:
     speech: WhisperSettings | None
     scale: CoordinateScale
     targeting: Targeting
+    attach_screen: bool
 
 
 def _json_object(text: str) -> dict[str, object]:
@@ -109,6 +110,11 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
         "that is in a second request",
     )
     parser.add_argument(
+        "--attach-screen",
+        action="store_true",
+        help="with --api compatible: send the screen with every request, for models that do not ask for it",
+    )
+    parser.add_argument(
         "--request-options",
         type=_json_object,
         default={},
@@ -142,6 +148,8 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
         parser.error("--max-tokens must be at least 1")
     if options.targeting is not Targeting.POSITIONS and options.api is not ApiKind.COMPATIBLE:
         parser.error("--targeting is for --api compatible")
+    if options.attach_screen and options.api is not ApiKind.COMPATIBLE:
+        parser.error("--attach-screen is for --api compatible")
     if options.request_options and options.api is not ApiKind.COMPATIBLE:
         parser.error("--request-options is for --api compatible")
     if options.coordinates is not CoordinateScale.PIXELS and options.api is not ApiKind.COMPATIBLE:
@@ -186,6 +194,7 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
         else WhisperSettings(options.speech_model, options.speech_device, options.speech_compute),
         scale=options.coordinates,
         targeting=options.targeting,
+        attach_screen=options.attach_screen,
     )
 
 
@@ -220,7 +229,7 @@ async def serve(settings: Settings) -> None:
         except SpeechError as error:
             sys.exit(str(error))
     model = (
-        CompatibleModel(client, settings.operator, settings.scale, settings.targeting)
+        CompatibleModel(client, settings.operator, settings.scale, settings.targeting, settings.attach_screen)
         if compatible
         else ClaudeModel(client, settings.operator)
     )

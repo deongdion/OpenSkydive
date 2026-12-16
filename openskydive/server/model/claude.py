@@ -84,6 +84,9 @@ class ClaudeSettings:
     """Extra request fields for `--api compatible`, such as a served model's sampling settings."""
 
 
+_SCREEN_NOW = "[The screen now:]"
+
+
 class Prompt(StrEnum):
     OPERATOR = "operator.md"
     GUARDIAN = "guardian.md"
@@ -184,12 +187,19 @@ class ClaudeConversation:
         self._history: list[BetaMessageParam] = []
         # Waiting for the next message. Tool results have to come before any other content.
         self._results: list[BetaToolResultBlockParam] = []
-        self._requests: list[BetaTextBlockParam] = []
+        self._requests: list[BetaTextBlockParam | BetaImageBlockParam] = []
         self._own_tool_calls: set[str] = set()
         """Calls of tools outside the computer toolset, whose results must not name it."""
 
     def add_request(self, text: str) -> None:
         self._requests.append(text_block(text))
+
+    @property
+    def wants_screen(self) -> bool:
+        return False
+
+    def add_screen(self, png: bytes) -> None:
+        self._requests += [text_block(_SCREEN_NOW), _image(png)]
 
     def note_stopped(self) -> None:
         self.add_request("[The user stopped the task above. Do not continue it unless they ask again.]")

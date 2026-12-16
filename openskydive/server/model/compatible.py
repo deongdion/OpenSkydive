@@ -176,8 +176,10 @@ class CompatibleConversation(ClaudeConversation):
         platform: Platform,
         scale: CoordinateScale,
         targeting: Targeting = Targeting.POSITIONS,
+        attach_screen: bool = False,
     ) -> None:
         super().__init__(client, settings, platform)
+        self._attach_screen = attach_screen
         described = targeting is Targeting.DESCRIPTIONS
         self._system += _DESCRIBE if described else _SCALES[scale]
         self._tools = _DESCRIBED_TOOLS if described else _TOOLS
@@ -190,12 +192,23 @@ class CompatibleConversation(ClaudeConversation):
         self._pending: dict[str, BetaToolUseBlock] = {}
         """Calls naming what to point at, located once the reply is complete."""
 
+    @property
+    def wants_screen(self) -> bool:
+        return self._attach_screen
+
+    def add_screen(self, png: bytes) -> None:
+        self._seen(png)
+        super().add_screen(png)
+
+    def _seen(self, png: bytes) -> None:
+        self._screen = png
+        if self._scale is CoordinateScale.THOUSANDTHS or self._targeting is Targeting.DESCRIPTIONS:
+            self._size = _png_size(png)
+
     def add_results(self, results: list[ActionResult]) -> None:
         for result in results:
             if result.png is not None and result.call_id not in self._zooms:
-                self._screen = result.png
-                if self._scale is CoordinateScale.THOUSANDTHS or self._targeting is Targeting.DESCRIPTIONS:
-                    self._size = _png_size(result.png)
+                self._seen(result.png)
         super().add_results(results)
 
     async def respond(self, on_progress: OnProgress, on_action: OnAction | None = None) -> Reply:
@@ -324,13 +337,17 @@ class CompatibleModel(ClaudeModel):
         settings: ClaudeSettings,
         scale: CoordinateScale = CoordinateScale.PIXELS,
         targeting: Targeting = Targeting.POSITIONS,
+        attach_screen: bool = False,
     ) -> None:
         super().__init__(client, settings)
         self._scale = scale
         self._targeting = targeting
+        self._attach_screen = attach_screen
 
     def new_conversation(self, platform: Platform) -> Conversation:
-        return CompatibleConversation(self._client, self._settings, platform, self._scale, self._targeting)
+        return CompatibleConversation(
+            self._client, self._settings, platform, self._scale, self._targeting, self._attach_screen
+        )
 
 
 class CompatibleGuardian(ClaudeGuardian):

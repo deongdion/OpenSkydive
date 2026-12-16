@@ -479,13 +479,13 @@ async def test_a_call_runs_while_the_model_is_still_writing_the_reply(start, mon
     assert [result.call_id for result in system.model.results[-1]] == ["a", "b"]
 
 
-def test_an_approval_ends_with_a_new_request() -> None:
+async def test_an_approval_ends_with_a_new_request() -> None:
     agent = Agent(ScriptedModel(), None, None, None, step_limit=1, platform=Platform.WINDOWS)  # type: ignore[arg-type]
     agent.add_request(Request(1, "delete the file"))
-    agent._take_requests()
+    await agent._take_requests()
     agent._trust("(approved when asked, for this task only) Delete the file", approval=True)
     agent.add_request(Request(2, "now something else"))
-    agent._take_requests()
+    await agent._take_requests()
     assert agent._trusted_now() == ("delete the file", "now something else")
 
 
@@ -557,3 +557,13 @@ async def test_a_window_that_would_drop_input_is_reported_not_clicked(start) -> 
     [result] = system.model.results[-1]
     assert result.failed and "administrator" in result.text
     assert system.input.events == []
+
+
+async def test_a_model_that_wants_the_screen_gets_it_with_the_request_and_can_act_on_it(start) -> None:
+    system = await start(acts(do("a", Click(at=Point(x=10, y=20)))), says("done"))
+    system.model.wants_screen = True
+    assert await system.ask("click it") is TurnOutcome.COMPLETED
+    assert system.model.screens == 1
+    # No screenshot was asked for, yet the click ran: it refers to the screen sent with the request.
+    (acted,) = system.model.results
+    assert not acted[0].failed

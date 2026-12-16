@@ -103,6 +103,15 @@ class Conversation(Protocol):
 
     def add_request(self, text: str) -> None: ...
 
+    @property
+    def wants_screen(self) -> bool:
+        """Show it the screen with every new request, so it need not ask for a screenshot first."""
+        ...
+
+    def add_screen(self, png: bytes) -> None:
+        """The screen as the requests just added found it. Positions refer to it, as to a screenshot."""
+        ...
+
     def note_stopped(self) -> None:
         """The person stopped the task, so what they asked for before no longer stands."""
         ...
