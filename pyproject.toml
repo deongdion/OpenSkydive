@@ -1,7 +1,31 @@
 [project]
 name = "openskydive"
 version = "0.1.0"
-description = "Computer-use client and server: live screen streaming in, guarded mouse and keyboard commands out."
+description = "Open-source alternative to OpenAI Skydive: a computer-use agent that streams your screen to an AI model and runs its mouse and keyboard actions, with you in control."
+readme = "README.md"
+keywords = [
+    "skydive",
+    "openai-skydive",
+    "computer-use",
+    "computer-use-agent",
+    "ai-agent",
+    "desktop-automation",
+    "claude",
+    "anthropic",
+    "screen-streaming",
+    "gui-automation",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Win32 (MS Windows)",
+    "Environment :: MacOS X",
+    "Intended Audience :: Developers",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Desktop Environment",
+]
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -16,6 +40,10 @@ dependencies = [
     "pyobjc-framework-Cocoa>=11; sys_platform == 'darwin'",
     "pyobjc-framework-Quartz>=11; sys_platform == 'darwin'",
 ]
+
+[project.urls]
+Homepage = "https://github.com/deongdion/OpenSkydive"
+Issues = "https://github.com/deongdion/OpenSkydive/issues"
 
 [project.scripts]
 openskydive = "openskydive.__main__:main"

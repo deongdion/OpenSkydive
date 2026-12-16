@@ -1,13 +1,15 @@
 # OpenSkydive
 
-Let a model use your computer: it watches a live stream of your screen and operates the mouse and keyboard, while you stay in control.
+**An open-source alternative to OpenAI Skydive.** A computer-use agent for Windows and macOS: an AI model watches a live stream of your screen and operates the mouse and keyboard, while you stay in control.
+
+Works with Claude computer use out of the box, and with other vision models behind an Anthropic-compatible API.
 
 - **Live screen** streamed as H.264 over WebSocket, not a screenshot per step
 - **You come first**: touching the mouse or keyboard stops conflicting actions at once
 - **Safety check** by a separate model call before anything that can change the screen
 - **Windows and macOS** clients, one Python package
 
-Inspired by the design of OpenAI's Skydive. It shares no code with it and does not work with its servers.
+OpenSkydive is an independent project, not affiliated with OpenAI. It follows the design of Skydive (live screen streaming, commands tied to the frame the model saw, the user taking precedence, a safety check before actions) but shares no code with it and does not work with its servers.
 
 > [!WARNING]
 > The model acts on your real desktop. Screenshots are sent to the model provider, and the server keeps a plain-text record of what the model typed. Read [Security](#security) before use.
@@ -147,6 +149,10 @@ uv run ruff check . && uv run mypy && uv run pytest
 | `tests/bench/` | Benchmarks (slow; `tasks.py` calls a paid model) |
 
 Tests that move the real mouse and keyboard run only with `OPENSKYDIVE_DESKTOP_TESTS=1`. Run them on a machine nobody is using.
+
+## Related
+
+- [Claude computer use](https://docs.anthropic.com/en/docs/agents-and-tools/tool-use/computer-use-tool), the model capability the server uses by default
 
 ## License
 
