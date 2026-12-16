@@ -25,6 +25,7 @@ from openskydive.protocol.commands import (
 )
 from openskydive.protocol.keys import Modifier
 from openskydive.protocol.messages import ErrorCode, Platform
+from openskydive.server.model.actiontext import ActionTextError, parse, smart_resize
 from openskydive.server.model.base import (
     ActionResult,
     InvalidAction,
@@ -549,3 +550,34 @@ async def test_a_target_that_cannot_be_found_is_reported_to_the_model(api: FakeA
 def test_an_unknown_tool_is_answered_with_the_real_names() -> None:
     action = translate("id", "click", {"coordinate": [1, 2]})
     assert isinstance(action, InvalidAction) and "left_click" in action.problem
+
+
+def _seen(x: float, y: float) -> Point:
+    return Point(x=round(x), y=round(y))
+
+
+def test_action_text_is_read_into_commands() -> None:
+    parsed = parse("Thought: open it\nAction: click(point='<point>120 340</point>')", _seen)
+    assert parsed.thought == "open it"
+    assert parsed.steps == (Step(Click(at=Point(x=120, y=340))),)
+    typed = parse("Thought: x\nAction: type(content='Alice\\'s \\n')", _seen)
+    assert typed.steps == (Step(TypeText(), "Alice's \n"),)
+    keys = parse("Action: hotkey(key='ctrl s')", _seen)
+    assert keys.steps == (Step(PressKey(chord="ctrl+s")),)
+    scroll = parse("Action: scroll(point='<point>5 6</point>', direction='down')", _seen)
+    assert scroll.steps == (Step(Scroll(down=5, right=0, at=Point(x=5, y=6))),)
+    box = parse("Action: click(start_box='(10,20,30,40)')", _seen)
+    assert box.steps == (Step(Click(at=Point(x=20, y=30))),)
+    done = parse("Thought: all set\nAction: finished(content='saved')", _seen)
+    assert done.finished == "saved" and not done.steps
+
+
+def test_broken_action_text_is_refused() -> None:
+    for reply in ("no action here", "Action: fly(to='moon')", "Action: click(point='<point>1</point>')"):
+        with pytest.raises(ActionTextError):
+            parse(reply, _seen)
+
+
+def test_positions_are_scaled_from_the_resized_picture() -> None:
+    assert smart_resize(1280, 720) == (1288, 728)
+    assert smart_resize(2560, 1440)[0] % 28 == 0

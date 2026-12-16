@@ -19,6 +19,8 @@ import anthropic
 from aiohttp import web
 
 from .app import Service, ServiceSettings
+from .model.actiontext import ActionTextModel
+from .model.base import Model
 from .model.claude import (
     GUARDIAN_MAX_TOKENS,
     OPERATOR_MAX_TOKENS,
@@ -43,6 +45,12 @@ log = logging.getLogger("openskydive.server")
 class ApiKind(StrEnum):
     CLAUDE = "claude"
     COMPATIBLE = "compatible"
+    ACTIONTEXT = "actiontext"
+    """A model that writes actions as text in the UI-TARS action space, behind the same kind of API."""
+
+    @property
+    def is_claude(self) -> bool:
+        return self is ApiKind.CLAUDE
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,7 +91,8 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
         type=ApiKind,
         choices=list(ApiKind),
         default=ApiKind.CLAUDE,
-        help="`compatible`: another model behind an Anthropic-style API at ANTHROPIC_BASE_URL",
+        help="`compatible`: another model behind an Anthropic-style API at ANTHROPIC_BASE_URL; `actiontext`: "
+        "one that answers in UI-TARS action text instead of tool calls",
     )
     parser.add_argument("--model", help="default with --api claude: claude-opus-5-5")
     parser.add_argument("--effort", type=Effort, choices=list(Effort), default=Effort.MEDIUM)
@@ -150,11 +159,11 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
         parser.error("--targeting is for --api compatible")
     if options.attach_screen and options.api is not ApiKind.COMPATIBLE:
         parser.error("--attach-screen is for --api compatible")
-    if options.request_options and options.api is not ApiKind.COMPATIBLE:
-        parser.error("--request-options is for --api compatible")
+    if options.request_options and options.api.is_claude:
+        parser.error("--request-options is for other models than Claude")
     if options.coordinates is not CoordinateScale.PIXELS and options.api is not ApiKind.COMPATIBLE:
         parser.error("--coordinates is for --api compatible; Claude writes pixels")
-    if options.model is None and options.api is ApiKind.COMPATIBLE:
+    if options.model is None and not options.api.is_claude:
         parser.error("--api compatible needs --model")
 
     token = os.environ.get(TOKEN_VARIABLE)
@@ -219,8 +228,7 @@ async def serve(settings: Settings) -> None:
     if not has_credentials(client):
         sys.exit("No Claude credentials found. Run `ant auth login`, or set ANTHROPIC_API_KEY.")
     store = Store(settings.database)
-    compatible = settings.api is ApiKind.COMPATIBLE
-    guardian_type = CompatibleGuardian if compatible else ClaudeGuardian
+    guardian_type = ClaudeGuardian if settings.api.is_claude else CompatibleGuardian
     guardian = guardian_type(client, settings.guardian) if settings.guardian else None
     transcriber = None
     if settings.speech is not None:
@@ -228,11 +236,16 @@ async def serve(settings: Settings) -> None:
             transcriber = await WhisperTranscriber.load(settings.speech)
         except SpeechError as error:
             sys.exit(str(error))
-    model = (
-        CompatibleModel(client, settings.operator, settings.scale, settings.targeting, settings.attach_screen)
-        if compatible
-        else ClaudeModel(client, settings.operator)
-    )
+    model: Model
+    match settings.api:
+        case ApiKind.CLAUDE:
+            model = ClaudeModel(client, settings.operator)
+        case ApiKind.COMPATIBLE:
+            model = CompatibleModel(
+                client, settings.operator, settings.scale, settings.targeting, settings.attach_screen
+            )
+        case ApiKind.ACTIONTEXT:
+            model = ActionTextModel(client, settings.operator)
     service = Service(settings.service, model, guardian, store, transcriber)
     runner = web.AppRunner(service.application())
     await runner.setup()

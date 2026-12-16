@@ -38,6 +38,8 @@ from openskydive.protocol.keys import KeyChord, Modifier, NamedKey
 from openskydive.protocol.messages import TurnOutcome
 from openskydive.server.__main__ import ApiKind
 from openskydive.server.app import Service, ServiceSettings
+from openskydive.server.model.actiontext import ActionTextModel
+from openskydive.server.model.base import Model
 from openskydive.server.model.claude import (
     GUARDIAN_MAX_TOKENS,
     OPERATOR_MAX_TOKENS,
@@ -308,11 +310,16 @@ async def run(
     app = App(viewer=viewer)
     task.prepare(app)
     claude = anthropic.AsyncAnthropic()
-    compatible = api is ApiKind.COMPATIBLE
+    compatible = not api.is_claude
     operating = ClaudeSettings(model, Effort.MEDIUM, max_tokens, caching, request_options)
-    operator: ClaudeModel = ClaudeModel(claude, operating)
-    if compatible:
-        operator = CompatibleModel(claude, operating, scale, targeting, attach_screen)
+    operator: Model
+    match api:
+        case ApiKind.CLAUDE:
+            operator = ClaudeModel(claude, operating)
+        case ApiKind.COMPATIBLE:
+            operator = CompatibleModel(claude, operating, scale, targeting, attach_screen)
+        case ApiKind.ACTIONTEXT:
+            operator = ActionTextModel(claude, operating)
     guardian = (
         None
         if not checked
