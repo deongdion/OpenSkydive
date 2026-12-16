@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import json
 import re
+import struct
 from contextlib import AbstractAsyncContextManager
 
+import anthropic
 from anthropic.lib.streaming import BetaAsyncMessageStream
 from anthropic.types.beta import (
     BetaContentBlockParam,
@@ -19,23 +21,25 @@ from anthropic.types.beta import (
     BetaTextBlockParam,
     BetaToolParam,
     BetaToolResultBlockParam,
+    BetaToolUseBlock,
 )
 from pydantic import ValidationError
 
 from openskydive.protocol.messages import Platform
 
-from .base import ActionResult, Conversation, OnProgress, SafetyQuestion, Verdict
+from .base import Action, ActionResult, Conversation, OnProgress, SafetyQuestion, Verdict
 from .claude import (
     VERDICT_SCHEMA,
     ClaudeConversation,
     ClaudeGuardian,
     ClaudeModel,
+    ClaudeSettings,
     model_errors,
     plain_result,
     read_verdict,
     text_block,
 )
-from .toolset import definitions
+from .toolset import CoordinateScale, Member, definitions, to_pixels, translate
 
 # Claude's computer-use guide: prune in batches, keep the last three screenshots, stay at 20 or fewer.
 _MOST_PICTURES = 20
@@ -49,6 +53,13 @@ _KEPT_EXCHANGES = 50
 oldest are dropped down to `_KEPT_EXCHANGES`, in one go so the cached prefix is not broken every turn.
 An assumption, not a measurement: a step's text is a few hundred tokens, so this stays far below the
 context of any model that takes screenshots."""
+_PNG_SIZE = struct.Struct(">II")
+"""Width and height, at byte 16 of every PNG (the IHDR chunk comes first)."""
+_SCALES = {
+    CoordinateScale.PIXELS: "",
+    CoordinateScale.THOUSANDTHS: "\n\nWrite every position as thousandths of the latest screenshot's "
+    "width and height: [0, 0] is its top left corner and [1000, 1000] its bottom right.",
+}
 _FENCE = re.compile(r"\A```(?:json)?\s*(.*?)\s*```\Z", re.DOTALL)
 
 _TOOLS: list[BetaToolParam] = [
@@ -69,7 +80,40 @@ def _result_text(block: BetaToolResultBlockParam) -> str:
     return " ".join(texts) or "done"
 
 
+def _png_size(png: bytes) -> tuple[int, int]:
+    width, height = _PNG_SIZE.unpack_from(png, 16)
+    return width, height
+
+
 class CompatibleConversation(ClaudeConversation):
+    def __init__(
+        self,
+        client: anthropic.AsyncAnthropic,
+        settings: ClaudeSettings,
+        platform: Platform,
+        scale: CoordinateScale,
+    ) -> None:
+        super().__init__(client, settings, platform)
+        self._system += _SCALES[scale]
+        self._scale = scale
+        self._size: tuple[int, int] | None = None
+        """Of the latest screenshot, which positions refer to. A zoomed picture does not change it."""
+        self._zooms: set[str] = set()
+
+    def add_results(self, results: list[ActionResult]) -> None:
+        for result in results if self._scale is CoordinateScale.THOUSANDTHS else ():
+            if result.png is not None and result.call_id not in self._zooms:
+                self._size = _png_size(result.png)
+        super().add_results(results)
+
+    def _translate(self, block: BetaToolUseBlock) -> Action:
+        if block.name == Member.ZOOM:
+            self._zooms.add(block.id)
+        value: object = block.input
+        if self._scale is CoordinateScale.THOUSANDTHS and self._size is not None:
+            value = to_pixels(block.name, value, *self._size)
+        return translate(block.id, block.name, value)
+
     def _result(self, result: ActionResult) -> BetaToolResultBlockParam:
         return plain_result(result)
 
@@ -128,8 +172,17 @@ class CompatibleConversation(ClaudeConversation):
 
 
 class CompatibleModel(ClaudeModel):
+    def __init__(
+        self,
+        client: anthropic.AsyncAnthropic,
+        settings: ClaudeSettings,
+        scale: CoordinateScale = CoordinateScale.PIXELS,
+    ) -> None:
+        super().__init__(client, settings)
+        self._scale = scale
+
     def new_conversation(self, platform: Platform) -> Conversation:
-        return CompatibleConversation(self._client, self._settings, platform)
+        return CompatibleConversation(self._client, self._settings, platform, self._scale)
 
 
 class CompatibleGuardian(ClaudeGuardian):

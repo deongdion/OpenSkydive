@@ -40,7 +40,7 @@ from openskydive.server.model.base import (
 )
 from openskydive.server.model.claude import Caching, ClaudeGuardian, ClaudeModel, ClaudeSettings, Effort
 from openskydive.server.model.compatible import CompatibleGuardian, CompatibleModel
-from openskydive.server.model.toolset import Member, translate
+from openskydive.server.model.toolset import CoordinateScale, Member, to_pixels, translate
 
 SETTINGS = ClaudeSettings("claude-opus-5-5", Effort.MEDIUM, max_tokens=64_000)
 USAGE = {
@@ -454,3 +454,48 @@ async def test_annotate_is_a_tool_of_its_own_next_to_the_toolset(api: FakeApi) -
     ]
     [result] = second["messages"][2]["content"]
     assert result["tool_use_id"] == "t1" and "toolset_name" not in result
+
+
+def _blank_png(width: int, height: int) -> bytes:
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (width, height)).save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+def test_thousandths_become_pixels() -> None:
+    assert to_pixels("left_click", {"coordinate": [500, 250]}, 1280, 720) == {"coordinate": [640.0, 180.0]}
+    assert to_pixels("zoom", {"region": [0, 0, 1000, 1000]}, 1280, 720) == {
+        "region": [0.0, 0.0, 1280.0, 720.0]
+    }
+    drag = to_pixels(
+        "left_click_drag", {"start_coordinate": [100, 100], "coordinate": [200, 500]}, 1000, 2000
+    )
+    assert drag == {"start_coordinate": [100.0, 200.0], "coordinate": [200.0, 1000.0]}
+    # Text, unknown tools and malformed positions are left for validation to judge.
+    assert to_pixels("type", {"text": "500"}, 1280, 720) == {"text": "500"}
+    assert to_pixels("launch_rocket", {"coordinate": [1, 2]}, 1280, 720) == {"coordinate": [1, 2]}
+    assert to_pixels("left_click", {"coordinate": ["a", 2]}, 1280, 720) == {"coordinate": ["a", 2]}
+
+
+async def test_a_thousandths_model_clicks_in_pixels_of_the_latest_screenshot(api: FakeApi) -> None:
+    model = CompatibleModel(api.client, SETTINGS, CoordinateScale.THOUSANDTHS)
+    conversation = model.new_conversation(Platform.WINDOWS)
+    conversation.add_request("save")
+    api.replies = [
+        message("tool_use", tool("s", "screenshot")),
+        message("tool_use", tool("z", "zoom", region=[0, 0, 500, 500])),
+        message("tool_use", tool("c", "left_click", coordinate=[844, 882])),
+    ]
+    await conversation.respond(lambda _: None)
+    conversation.add_results([ActionResult("s", png=_blank_png(1280, 720))])
+    await conversation.respond(lambda _: None)
+    # The zoomed picture is smaller, but positions still refer to the whole screenshot.
+    conversation.add_results([ActionResult("z", png=_blank_png(400, 300))])
+    reply = await conversation.respond(lambda _: None)
+    (click,) = reply.actions
+    assert isinstance(click, Perform) and click.step.command == Click(at=Point(x=1080, y=635))
+    assert "thousandths" in api.bodies[0]["system"]

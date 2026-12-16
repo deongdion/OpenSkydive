@@ -47,6 +47,7 @@ from openskydive.server.model.claude import (
     Effort,
 )
 from openskydive.server.model.compatible import CompatibleGuardian, CompatibleModel
+from openskydive.server.model.toolset import CoordinateScale
 from openskydive.server.store import EventKind, Store
 
 WIDTH, HEIGHT = 1280, 720
@@ -295,6 +296,7 @@ async def run(
     model: str,
     caching: Caching,
     max_tokens: int,
+    scale: CoordinateScale,
     checked: bool,
     trace: bool,
     viewer: Viewer | None,
@@ -303,9 +305,8 @@ async def run(
     task.prepare(app)
     claude = anthropic.AsyncAnthropic()
     compatible = api is ApiKind.COMPATIBLE
-    operator = (CompatibleModel if compatible else ClaudeModel)(
-        claude, ClaudeSettings(model, Effort.MEDIUM, max_tokens, caching)
-    )
+    operating = ClaudeSettings(model, Effort.MEDIUM, max_tokens, caching)
+    operator = CompatibleModel(claude, operating, scale) if compatible else ClaudeModel(claude, operating)
     guardian = (
         None
         if not checked
@@ -389,6 +390,9 @@ async def main() -> None:
     parser.add_argument("--caching", type=Caching, choices=list(Caching), default=Caching.ON)
     parser.add_argument("--max-tokens", type=int, default=OPERATOR_MAX_TOKENS)
     parser.add_argument(
+        "--coordinates", type=CoordinateScale, choices=list(CoordinateScale), default=CoordinateScale.PIXELS
+    )
+    parser.add_argument(
         "--no-guardian",
         action="store_true",
         help="measure the operating model alone, without the safety check",
@@ -409,6 +413,7 @@ async def main() -> None:
                 options.model,
                 options.caching,
                 options.max_tokens,
+                options.coordinates,
                 not options.no_guardian,
                 options.trace,
                 viewer,

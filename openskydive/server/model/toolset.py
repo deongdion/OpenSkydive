@@ -276,8 +276,7 @@ class ToolDefinition:
 
 
 def definitions() -> list[ToolDefinition]:
-    inputs = {member: translation.inputs for member, translation in _STEPS.items()}
-    inputs |= {Member.SCREENSHOT: TypeAdapter(_NoInput), Member.ZOOM: _ZOOM}
+    inputs = _all_inputs()
     return [ToolDefinition(m.value, _DESCRIPTIONS[m], inputs[m].json_schema()) for m in Member]
 
 
@@ -285,6 +284,52 @@ def _problem(error: ValueError) -> str:
     if isinstance(error, ValidationError):
         return "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in error.errors())
     return str(error)
+
+
+class CoordinateScale(StrEnum):
+    """How a model writes a point. Claude writes pixels; models trained like Qwen-VL write thousandths
+    of the picture's width and height, [0, 0] at the top left and [1000, 1000] at the bottom right."""
+
+    PIXELS = "pixels"
+    THOUSANDTHS = "thousandths"
+
+
+_THOUSAND = 1_000
+
+
+def _positions(schema: dict[str, Any]) -> frozenset[str]:
+    """Fields holding x, y pairs: arrays of two or four numbers, read from the schema the model was given."""
+
+    def is_position(field: dict[str, Any]) -> bool:
+        choices = field.get("anyOf", [field])
+        return any(c.get("type") == "array" and len(c.get("prefixItems", ())) in (2, 4) for c in choices)
+
+    return frozenset(name for name, field in schema.get("properties", {}).items() if is_position(field))
+
+
+def _all_inputs() -> dict[Member, TypeAdapter[Any]]:
+    inputs = {member: translation.inputs for member, translation in _STEPS.items()}
+    return inputs | {Member.SCREENSHOT: TypeAdapter(_NoInput), Member.ZOOM: _ZOOM}
+
+
+_POSITIONS: Final = {member: _positions(adapter.json_schema()) for member, adapter in _all_inputs().items()}
+
+
+def to_pixels(name: str, value: object, width: int, height: int) -> object:
+    """Turn the thousandths in a call's positions into pixels of a `width` x `height` picture. Anything
+    that is not a list of numbers is left for validation to refuse."""
+    try:
+        fields = _POSITIONS[Member(name)]
+    except ValueError:
+        return value
+    if not isinstance(value, dict):
+        return value
+    scaled = dict(value)
+    for field in fields & scaled.keys():
+        numbers = scaled[field]
+        if isinstance(numbers, list) and all(isinstance(n, int | float) for n in numbers):
+            scaled[field] = [n * (width if i % 2 == 0 else height) / _THOUSAND for i, n in enumerate(numbers)]
+    return scaled
 
 
 def translate(call_id: str, name: str, value: object) -> Action:

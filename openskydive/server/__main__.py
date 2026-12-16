@@ -29,6 +29,7 @@ from .model.claude import (
     has_credentials,
 )
 from .model.compatible import CompatibleGuardian, CompatibleModel
+from .model.toolset import CoordinateScale
 from .speech import SpeechError, WhisperSettings, WhisperTranscriber
 from .store import Store
 
@@ -55,6 +56,7 @@ class Settings:
     service: ServiceSettings
     token_is_new: bool
     speech: WhisperSettings | None
+    scale: CoordinateScale
 
 
 def parse_settings(arguments: list[str] | None = None) -> Settings:
@@ -78,6 +80,13 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
         choices=list(Caching),
         default=Caching.ON,
         help="off behind a proxy that marks the request for caching itself",
+    )
+    parser.add_argument(
+        "--coordinates",
+        type=CoordinateScale,
+        choices=list(CoordinateScale),
+        default=CoordinateScale.PIXELS,
+        help="how the model writes positions, with --api compatible: thousandths for Qwen-VL-like models",
     )
     parser.add_argument(
         "--max-tokens",
@@ -104,6 +113,8 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
 
     if options.max_tokens < 1:
         parser.error("--max-tokens must be at least 1")
+    if options.coordinates is not CoordinateScale.PIXELS and options.api is not ApiKind.COMPATIBLE:
+        parser.error("--coordinates is for --api compatible; Claude writes pixels")
     if options.model is None and options.api is ApiKind.COMPATIBLE:
         parser.error("--api compatible needs --model")
 
@@ -141,6 +152,7 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
         speech=None
         if options.speech_model is None
         else WhisperSettings(options.speech_model, options.speech_device, options.speech_compute),
+        scale=options.coordinates,
     )
 
 
@@ -166,7 +178,6 @@ async def serve(settings: Settings) -> None:
         sys.exit("No Claude credentials found. Run `ant auth login`, or set ANTHROPIC_API_KEY.")
     store = Store(settings.database)
     compatible = settings.api is ApiKind.COMPATIBLE
-    model_type = CompatibleModel if compatible else ClaudeModel
     guardian_type = CompatibleGuardian if compatible else ClaudeGuardian
     guardian = guardian_type(client, settings.guardian) if settings.guardian else None
     transcriber = None
@@ -175,7 +186,12 @@ async def serve(settings: Settings) -> None:
             transcriber = await WhisperTranscriber.load(settings.speech)
         except SpeechError as error:
             sys.exit(str(error))
-    service = Service(settings.service, model_type(client, settings.operator), guardian, store, transcriber)
+    model = (
+        CompatibleModel(client, settings.operator, settings.scale)
+        if compatible
+        else ClaudeModel(client, settings.operator)
+    )
+    service = Service(settings.service, model, guardian, store, transcriber)
     runner = web.AppRunner(service.application())
     await runner.setup()
     purge = asyncio.create_task(_purge_regularly(store, settings.retention_days, service))
