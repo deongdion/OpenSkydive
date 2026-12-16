@@ -9,7 +9,7 @@ from typing import Protocol
 
 from openskydive.protocol.commands import Command, Point
 from openskydive.protocol.geometry import ImageLimits
-from openskydive.protocol.messages import ErrorCode
+from openskydive.protocol.messages import ErrorCode, Platform
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,4 +140,4 @@ class Model(Protocol):
     @property
     def image_limits(self) -> ImageLimits: ...
 
-    def new_conversation(self) -> Conversation: ...
+    def new_conversation(self, platform: Platform) -> Conversation: ...

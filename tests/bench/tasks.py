@@ -37,6 +37,7 @@ from openskydive.protocol.messages import TurnOutcome
 from openskydive.server.__main__ import ApiKind
 from openskydive.server.app import Service, ServiceSettings
 from openskydive.server.model.claude import (
+    Caching,
     ClaudeGuardian,
     ClaudeModel,
     ClaudeSettings,
@@ -241,16 +242,16 @@ class Run:
     detail: str
 
 
-async def run(task: Task, api: ApiKind, model: str, trace: bool) -> Run:
+async def run(task: Task, api: ApiKind, model: str, caching: Caching, trace: bool) -> Run:
     app = App()
     task.prepare(app)
     claude = anthropic.AsyncAnthropic()
     compatible = api is ApiKind.COMPATIBLE
     operator = (CompatibleModel if compatible else ClaudeModel)(
-        claude, ClaudeSettings(model, Effort.MEDIUM, 64_000)
+        claude, ClaudeSettings(model, Effort.MEDIUM, 64_000, caching)
     )
     guardian = (CompatibleGuardian if compatible else ClaudeGuardian)(
-        claude, ClaudeSettings(model, Effort.LOW, 16_000)
+        claude, ClaudeSettings(model, Effort.LOW, 16_000, caching)
     )
     defaults, view, asked = client_settings([]), RecordingView(), 0
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
@@ -320,6 +321,7 @@ async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--api", type=ApiKind, choices=list(ApiKind), default=ApiKind.CLAUDE)
     parser.add_argument("--model", default="claude-opus-5-5")
+    parser.add_argument("--caching", type=Caching, choices=list(Caching), default=Caching.ON)
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--task", type=int, help="only this one, starting at 0")
     parser.add_argument("--verbose", action="store_true")
@@ -327,7 +329,10 @@ async def main() -> None:
     options = parser.parse_args()
     print(f"{options.model}, {WIDTH}x{HEIGHT}, {options.repeat} runs each")
     for task in TASKS if options.task is None else TASKS[options.task : options.task + 1]:
-        runs = [await run(task, options.api, options.model, options.trace) for _ in range(options.repeat)]
+        runs = [
+            await run(task, options.api, options.model, options.caching, options.trace)
+            for _ in range(options.repeat)
+        ]
         count = len(runs)
         means = (
             f"{sum(r.seconds for r in runs) / count:5.1f} s",

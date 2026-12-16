@@ -22,7 +22,7 @@ from openskydive.protocol.commands import (
     Wait,
 )
 from openskydive.protocol.keys import Modifier
-from openskydive.protocol.messages import ErrorCode
+from openskydive.protocol.messages import ErrorCode, Platform
 from openskydive.server.model.base import (
     ActionResult,
     InvalidAction,
@@ -36,7 +36,7 @@ from openskydive.server.model.base import (
     Usage,
     ZoomIn,
 )
-from openskydive.server.model.claude import ClaudeGuardian, ClaudeModel, ClaudeSettings, Effort
+from openskydive.server.model.claude import Caching, ClaudeGuardian, ClaudeModel, ClaudeSettings, Effort
 from openskydive.server.model.compatible import CompatibleGuardian, CompatibleModel
 from openskydive.server.model.toolset import Member, translate
 
@@ -139,7 +139,7 @@ async def test_conversation_on_the_wire(api: FakeApi) -> None:
         message("tool_use", HIDDEN, THINKING, tool("t1", "screenshot"), tool("t2", "key", text="ctrl+c")),
         message("end_turn", {"type": "text", "text": "Done."}),
     ]
-    conversation = ClaudeModel(api.client, SETTINGS).new_conversation()
+    conversation = ClaudeModel(api.client, SETTINGS).new_conversation(Platform.WINDOWS)
     notes: list[str] = []
     conversation.add_request("copy it")
     reply = await conversation.respond(notes.append)
@@ -158,6 +158,8 @@ async def test_conversation_on_the_wire(api: FakeApi) -> None:
     assert first["thinking"] == {"type": "adaptive", "display": "updates"}
     assert first["output_config"] == {"effort": "medium"}
     assert first["fallbacks"] == "default"
+    assert first["cache_control"] == {"type": "ephemeral"}
+    assert first["system"].endswith("The computer runs Windows.")
     assert "server-side-fallback-2026-07-01" in api.betas[0]
     assert "thinking-display-updates-2026-08-18" in api.betas[0]
     # The history only grows, and the model's blocks go back as they came.
@@ -172,6 +174,15 @@ async def test_conversation_on_the_wire(api: FakeApi) -> None:
     assert request == {"type": "text", "text": "and hurry"}
 
 
+async def test_caching_can_be_left_to_a_proxy(api: FakeApi) -> None:
+    api.replies = [message("end_turn", {"type": "text", "text": "Done."})]
+    settings = ClaudeSettings(SETTINGS.model, SETTINGS.effort, SETTINGS.max_tokens, Caching.OFF)
+    conversation = ClaudeModel(api.client, settings).new_conversation(Platform.WINDOWS)
+    conversation.add_request("look")
+    await conversation.respond(lambda _: None)
+    assert "cache_control" not in api.bodies[0]
+
+
 async def test_compaction_replaces_the_history(api: FakeApi) -> None:
     """Without it 76 screenshots of 2560x1440 would make every further request fail."""
     summary = {"type": "compaction", "content": "so far", "encrypted_content": "opaque"}
@@ -180,7 +191,7 @@ async def test_compaction_replaces_the_history(api: FakeApi) -> None:
         message("tool_use", summary, tool("t2", "screenshot")),
         message("end_turn", {"type": "text", "text": "ok"}),
     ]
-    conversation = ClaudeModel(api.client, SETTINGS).new_conversation()
+    conversation = ClaudeModel(api.client, SETTINGS).new_conversation(Platform.WINDOWS)
     conversation.add_request("go")
     await conversation.respond(lambda _: None)
     conversation.add_results([ActionResult("t1", png=b"old picture")])
@@ -198,7 +209,7 @@ async def test_compaction_replaces_the_history(api: FakeApi) -> None:
 
 async def test_refused_request_is_not_repeated(api: FakeApi) -> None:
     api.replies = [message("refusal"), message("end_turn", {"type": "text", "text": "ok"})]
-    conversation = ClaudeModel(api.client, SETTINGS).new_conversation()
+    conversation = ClaudeModel(api.client, SETTINGS).new_conversation(Platform.WINDOWS)
     conversation.add_request("bad")
     assert (await conversation.respond(lambda _: None)).stop is StopKind.REFUSED
     conversation.add_request("good")
@@ -208,7 +219,7 @@ async def test_refused_request_is_not_repeated(api: FakeApi) -> None:
 
 async def test_cut_off_calls_are_not_run(api: FakeApi) -> None:
     api.replies = [message("max_tokens", tool("t1", "key", text="a"))]
-    conversation = ClaudeModel(api.client, SETTINGS).new_conversation()
+    conversation = ClaudeModel(api.client, SETTINGS).new_conversation(Platform.WINDOWS)
     conversation.add_request("go")
     reply = await conversation.respond(lambda _: None)
     assert (reply.stop, reply.actions) == (StopKind.TRUNCATED, ())
@@ -225,7 +236,7 @@ async def test_cut_off_calls_are_not_run(api: FakeApi) -> None:
 )
 async def test_failed_request_can_be_repeated(api: FakeApi, status: int, code: ErrorCode) -> None:
     api.replies = [status, message("end_turn", {"type": "text", "text": "ok"})]
-    conversation = ClaudeModel(api.client, SETTINGS).new_conversation()
+    conversation = ClaudeModel(api.client, SETTINGS).new_conversation(Platform.WINDOWS)
     conversation.add_request("go")
     with pytest.raises(ModelError) as caught:
         await conversation.respond(lambda _: None)
@@ -303,7 +314,7 @@ def test_bad_calls_become_errors(name: str, value: dict[str, object]) -> None:
 
 async def test_compatible_service_gets_plain_tools_and_few_pictures(api: FakeApi) -> None:
     model = CompatibleModel(api.client, SETTINGS)
-    conversation = model.new_conversation()
+    conversation = model.new_conversation(Platform.WINDOWS)
     conversation.add_request("go")
     notes: list[str] = []
     rounds = 25
@@ -364,7 +375,7 @@ async def test_a_refusal_after_a_result_does_not_send_that_result_again(api: Fak
         message("refusal"),
         message("end_turn", {"type": "text", "text": "ok"}),
     ]
-    conversation = ClaudeModel(api.client, SETTINGS).new_conversation()
+    conversation = ClaudeModel(api.client, SETTINGS).new_conversation(Platform.WINDOWS)
     conversation.add_request("go")
     await conversation.respond(lambda _: None)
     conversation.add_results([ActionResult("t1", png=b"picture")])
@@ -384,7 +395,7 @@ async def test_a_long_compatible_conversation_keeps_its_requests_and_stays_valid
 
     monkeypatch.setattr(compatible, "_MOST_EXCHANGES", 6)
     monkeypatch.setattr(compatible, "_KEPT_EXCHANGES", 3)
-    conversation = CompatibleModel(api.client, SETTINGS).new_conversation()
+    conversation = CompatibleModel(api.client, SETTINGS).new_conversation(Platform.WINDOWS)
     conversation.add_request("fill in the form")
     rounds = 10
     api.replies = [message("tool_use", tool(f"t{i}", "screenshot")) for i in range(rounds)]

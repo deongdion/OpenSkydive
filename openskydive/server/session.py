@@ -60,7 +60,7 @@ class Session:
         self.desktop = RemoteDesktop(model.image_limits, reconnect_seconds, frame_seconds, answer_seconds)
         self._store = store
         hooks = AgentHooks(say=self._say, ask_user=self._ask_user, record=self._record)
-        self._agent = Agent(model, guardian, self.desktop, hooks, step_limit)
+        self._agent = Agent(model, guardian, self.desktop, hooks, step_limit, platform)
         self._revision = 0
         self._turn: asyncio.Task[None] | None = None
         self._attempt: asyncio.Task[TurnOutcome] | None = None

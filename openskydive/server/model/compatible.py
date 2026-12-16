@@ -22,6 +22,8 @@ from anthropic.types.beta import (
 )
 from pydantic import ValidationError
 
+from openskydive.protocol.messages import Platform
+
 from .base import ActionResult, Conversation, OnProgress, SafetyQuestion, Verdict
 from .claude import (
     VERDICT_SCHEMA,
@@ -126,8 +128,8 @@ class CompatibleConversation(ClaudeConversation):
 
 
 class CompatibleModel(ClaudeModel):
-    def new_conversation(self) -> Conversation:
-        return CompatibleConversation(self._client, self._settings)
+    def new_conversation(self, platform: Platform) -> Conversation:
+        return CompatibleConversation(self._client, self._settings, platform)
 
 
 class CompatibleGuardian(ClaudeGuardian):

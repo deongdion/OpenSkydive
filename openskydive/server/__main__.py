@@ -18,7 +18,7 @@ import anthropic
 from aiohttp import web
 
 from .app import Service, ServiceSettings
-from .model.claude import ClaudeGuardian, ClaudeModel, ClaudeSettings, Effort, has_credentials
+from .model.claude import Caching, ClaudeGuardian, ClaudeModel, ClaudeSettings, Effort, has_credentials
 from .model.compatible import CompatibleGuardian, CompatibleModel
 from .store import Store
 
@@ -61,6 +61,13 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
     )
     parser.add_argument("--model", help="default with --api claude: claude-opus-5-5")
     parser.add_argument("--effort", type=Effort, choices=list(Effort), default=Effort.MEDIUM)
+    parser.add_argument(
+        "--caching",
+        type=Caching,
+        choices=list(Caching),
+        default=Caching.ON,
+        help="off behind a proxy that marks the request for caching itself",
+    )
     parser.add_argument("--guardian-model", help="model of the safety check (default: the same as --model)")
     parser.add_argument("--no-guardian", action="store_true", help="run steps without a safety check")
     parser.add_argument("--step-limit", type=int, default=200, help="model replies per turn")
@@ -80,10 +87,10 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
         port=options.port,
         database=options.data / "record.sqlite3",
         retention_days=options.retention_days,
-        operator=ClaudeSettings(model, options.effort, max_tokens=64_000),
+        operator=ClaudeSettings(model, options.effort, max_tokens=64_000, caching=options.caching),
         guardian=None
         if options.no_guardian
-        else ClaudeSettings(guardian_model, Effort.LOW, max_tokens=16_000),
+        else ClaudeSettings(guardian_model, Effort.LOW, max_tokens=16_000, caching=options.caching),
         api=options.api,
         service=ServiceSettings(
             token=token or secrets.token_urlsafe(32),

@@ -19,7 +19,7 @@ from openskydive.protocol.commands import (
     ReadCursor,
     Scroll,
 )
-from openskydive.protocol.messages import MAX_REQUEST_CHARS, CommandResult, TurnOutcome
+from openskydive.protocol.messages import MAX_REQUEST_CHARS, CommandResult, Platform, TurnOutcome
 
 from .model.base import (
     Action,
@@ -128,8 +128,9 @@ class Agent:
         desktop: RemoteDesktop,
         hooks: AgentHooks,
         step_limit: int,
+        platform: Platform,
     ) -> None:
-        self._conversation: Conversation = model.new_conversation()
+        self._conversation: Conversation = model.new_conversation(platform)
         self._guardian = guardian
         self._desktop = desktop
         self._hooks = hooks

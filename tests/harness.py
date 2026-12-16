@@ -24,7 +24,7 @@ from openskydive.client.video import VideoSettings
 from openskydive.protocol.commands import MouseButton
 from openskydive.protocol.geometry import ImageLimits, Rect
 from openskydive.protocol.keys import KeyChord
-from openskydive.protocol.messages import TurnOutcome
+from openskydive.protocol.messages import Platform, TurnOutcome
 from openskydive.server.app import Service, ServiceSettings
 from openskydive.server.model.base import (
     Action,
@@ -143,7 +143,7 @@ class ScriptedModel:
     gate: asyncio.Event | None = None
     stops: int = 0
 
-    def new_conversation(self) -> ScriptedModel:
+    def new_conversation(self, platform: Platform) -> ScriptedModel:
         return self
 
     def add_request(self, text: str) -> None:

@@ -67,6 +67,8 @@ export ANTHROPIC_API_KEY=...
 uv run openskydive server --api compatible --model <model>
 ```
 
+A proxy that forwards to Claude itself keeps the full computer-use tool: leave out `--api compatible`. If the proxy adds its own prompt-caching marks, the API refuses requests with more than four; start the server with `--caching off` so it adds none.
+
 ### macOS permissions
 
 Grant the terminal (or Python) **Accessibility**, **Input Monitoring** and **Screen Recording** in System Settings → Privacy & Security.

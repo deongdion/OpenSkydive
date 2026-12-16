@@ -25,7 +25,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from openskydive.protocol.commands import Command
 from openskydive.protocol.geometry import ImageLimits
-from openskydive.protocol.messages import ErrorCode
+from openskydive.protocol.messages import ErrorCode, Platform
 
 from .base import (
     ActionResult,
@@ -57,11 +57,21 @@ class Effort(StrEnum):
     MAX = "max"
 
 
+class Caching(StrEnum):
+    """Who marks the conversation for prompt caching."""
+
+    ON = "on"
+    """This server: one automatic mark that follows the end of the conversation."""
+    OFF = "off"
+    """Nobody here, for proxies that add their own marks (the API refuses more than four)."""
+
+
 @dataclass(frozen=True, slots=True)
 class ClaudeSettings:
     model: str
     effort: Effort
     max_tokens: int
+    caching: Caching = Caching.ON
 
 
 class Prompt(StrEnum):
@@ -139,11 +149,20 @@ _STOP_KINDS = {
 }
 
 
+_SYSTEM_NAMES = {
+    Platform.WINDOWS: "\n\nThe computer runs Windows.",
+    Platform.MACOS: "\n\nThe computer runs macOS.",
+}
+
+
 class ClaudeConversation:
-    def __init__(self, client: anthropic.AsyncAnthropic, settings: ClaudeSettings) -> None:
+    def __init__(
+        self, client: anthropic.AsyncAnthropic, settings: ClaudeSettings, platform: Platform
+    ) -> None:
         self._client = client
         self._settings = settings
-        self._system = Prompt.OPERATOR.text
+        # Without it the model guesses, and keys like Ctrl and Cmd differ between systems.
+        self._system = Prompt.OPERATOR.text + _SYSTEM_NAMES.get(platform, "")
         self._history: list[BetaMessageParam] = []
         # Waiting for the next message. Tool results have to come before any other content.
         self._results: list[BetaToolResultBlockParam] = []
@@ -172,7 +191,7 @@ class ClaudeConversation:
             tools=[BetaComputerToolset20260801Param(type=TOOLSET_TYPE)],
             thinking={"type": "adaptive", "display": "updates"},
             output_config={"effort": self._settings.effort.value},
-            cache_control={"type": "ephemeral"},
+            cache_control={"type": "ephemeral"} if self._settings.caching is Caching.ON else anthropic.omit,
             betas=[_FALLBACK_BETA, _UPDATES_BETA, _COMPACTION_BETA],
             # Screenshots would otherwise fill the request (76 of 2560x1440 reach the 128 MB limit).
             context_management={"edits": [{"type": "compact_20260112"}]},
@@ -226,8 +245,8 @@ class ClaudeModel:
     def image_limits(self) -> ImageLimits:
         return IMAGE_LIMITS
 
-    def new_conversation(self) -> Conversation:
-        return ClaudeConversation(self._client, self._settings)
+    def new_conversation(self, platform: Platform) -> Conversation:
+        return ClaudeConversation(self._client, self._settings, platform)
 
 
 @dataclass(frozen=True, slots=True)

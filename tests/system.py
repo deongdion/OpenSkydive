@@ -26,7 +26,7 @@ from openskydive.protocol.commands import (
 )
 from openskydive.protocol.geometry import Rect
 from openskydive.protocol.keys import Modifier
-from openskydive.protocol.messages import ErrorCode, TurnOutcome
+from openskydive.protocol.messages import ErrorCode, Platform, TurnOutcome
 from openskydive.protocol.video import BinaryKind, FrameMessage
 from openskydive.server.agent import Agent, Request
 from openskydive.server.model.base import InvalidAction, Perform, Step, TakeScreenshot, Verdict, ZoomIn
@@ -459,7 +459,7 @@ async def test_without_a_guardian_a_reply_goes_out_as_one_batch(start, monkeypat
 
 
 def test_an_approval_ends_with_a_new_request() -> None:
-    agent = Agent(ScriptedModel(), None, None, None, step_limit=1)  # type: ignore[arg-type]
+    agent = Agent(ScriptedModel(), None, None, None, step_limit=1, platform=Platform.WINDOWS)  # type: ignore[arg-type]
     agent.add_request(Request(1, "delete the file"))
     agent._take_requests()
     agent._trust("(approved when asked, for this task only) Delete the file", approval=True)
