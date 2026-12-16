@@ -1,4 +1,5 @@
-"""`openskydive client`: the window by default, or a single request with `--request`."""
+"""`openskydive client`: the window by default, or a single request with `--request` or
+`--request-audio`."""
 
 from __future__ import annotations
 
@@ -8,17 +9,23 @@ import sys
 import threading
 from collections.abc import Callable
 from functools import partial
+from pathlib import Path
 from typing import Any
 
 from openskydive.protocol.messages import TurnOutcome
 
 from .activity import UserAction, UserActivity
 from .capture import open_screen
+from .clock import now_us
 from .config import Settings, parse_settings
 from .connection import ClientSession, ConnectionState, SessionView
 from .desktop import ActivityMonitor, InputBackend, InputError, open_desktop, prepare_process
+from .microphone import MicrophoneError, RecordedSpeech
+from .overlay import BackgroundOverlay
 
 log = logging.getLogger(__name__)
+
+_WAIT_FOR_PERSON_SECONDS = 0.05
 
 STOP_HINT = "Control+Option+Delete" if sys.platform == "darwin" else "Ctrl+Alt+Backspace"
 
@@ -26,8 +33,10 @@ STOP_HINT = "Control+Option+Delete" if sys.platform == "darwin" else "Ctrl+Alt+B
 class ConsoleView:
     """Runs one request. Nobody can approve here, so blocked actions are declined."""
 
-    def __init__(self, request: str) -> None:
+    def __init__(self, request: str | None) -> None:
         self._request = request
+        """None: the request is spoken, from the session's microphone."""
+        self._speech = False
         self._sent = False
         self.session: ClientSession | None = None
         self.finished: asyncio.Future[TurnOutcome] = asyncio.get_running_loop().create_future()
@@ -36,7 +45,13 @@ class ConsoleView:
         print(f"[{state}]", file=sys.stderr)
         if state is ConnectionState.READY and not self._sent and self.session is not None:
             self._sent = True
-            self.session.request(self._request)
+            if self._request is not None:
+                self.session.request(self._request)
+            elif self._speech:
+                self.session.start_voice()
+            else:
+                self.failed("the server does not take spoken requests (start it with --speech-model)")
+                self.turn_finished(TurnOutcome.FAILED)
 
     def assistant_said(self, text: str, final: bool) -> None:
         print(text, file=sys.stdout if final else sys.stderr)
@@ -54,7 +69,7 @@ class ConsoleView:
         print(message, file=sys.stderr)
 
     def speech_available(self, available: bool) -> None:
-        pass
+        self._speech = available
 
     def voice_heard(self, text: str) -> None:
         print(f"> {text}", file=sys.stderr)
@@ -100,19 +115,36 @@ def build_session(
     return session
 
 
-async def _run_request(settings: Settings, request: str) -> TurnOutcome:
+async def _run_request(settings: Settings, request: str | Path) -> TurnOutcome:
     backend, monitor = open_desktop()
-    view = ConsoleView(request)
+    view = ConsoleView(request if isinstance(request, str) else None)
     view.session = session = build_session(settings, view, backend, monitor)
+    overlay = BackgroundOverlay()
+    if overlay.supported:
+        session.executor.overlay = overlay
+    if isinstance(request, Path):
+        loop = asyncio.get_running_loop()
+
+        def spoken() -> None:
+            loop.call_soon_threadsafe(session.end_voice)
+
+        session.microphone = RecordedSpeech(request, spoken)
     running = asyncio.create_task(session.run())
     try:
         waiting: set[asyncio.Future[Any]] = {running, view.finished}
         await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
+        if view.finished.done() and overlay.showing:
+            # Exiting would take the drawing away before the person saw it.
+            print("The drawing stays until you use the mouse or keyboard.", file=sys.stderr)
+            since = now_us()
+            while session.activity.last_us() < since:
+                await asyncio.sleep(_WAIT_FOR_PERSON_SECONDS)
         return view.finished.result() if view.finished.done() else TurnOutcome.FAILED
     finally:
         running.cancel()
         await asyncio.gather(running, return_exceptions=True)
         monitor.close()
+        overlay.close()
 
 
 def _run_window(settings: Settings) -> None:
@@ -171,11 +203,12 @@ def main(arguments: list[str] | None = None) -> None:
     )
     prepare_process()
     try:
-        if settings.request is None:
+        request = settings.request or settings.request_audio
+        if request is None:
             _run_window(settings)
-        elif asyncio.run(_run_request(settings, settings.request)) is not TurnOutcome.COMPLETED:
+        elif asyncio.run(_run_request(settings, request)) is not TurnOutcome.COMPLETED:
             sys.exit(1)
-    except InputError as error:
+    except (InputError, MicrophoneError) as error:
         sys.exit(str(error))
 
 

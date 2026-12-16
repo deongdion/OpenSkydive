@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import logging
+import threading
+import wave
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
-from openskydive.protocol.video import AUDIO_RATE
+from openskydive.protocol.video import AUDIO_RATE, AUDIO_SAMPLE_BYTES
 
 if TYPE_CHECKING:
     import sounddevice
@@ -77,3 +80,40 @@ def open_microphone() -> Microphone | None:
     except (ValueError, sounddevice.PortAudioError):
         return None
     return DeviceMicrophone()
+
+
+class RecordedSpeech:
+    """A WAV file (16 kHz, mono, 16-bit) spoken into the session in real time, instead of a microphone.
+    `on_end` is called on the audio thread when the file is over."""
+
+    def __init__(self, path: Path, on_end: Callable[[], None]) -> None:
+        try:
+            with wave.open(str(path), "rb") as file:
+                shape = (file.getframerate(), file.getnchannels(), file.getsampwidth())
+                self._pcm = file.readframes(file.getnframes())
+        except (OSError, wave.Error, EOFError) as error:
+            raise MicrophoneError(f"cannot read {path}: {error}") from error
+        if shape != (AUDIO_RATE, 1, AUDIO_SAMPLE_BYTES):
+            raise MicrophoneError(f"{path} must be {AUDIO_RATE} Hz, mono, 16-bit; it is {shape}")
+        self._on_end = on_end
+        self._stopped = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self, on_sound: OnSound) -> None:
+        self._stopped.clear()
+        self._thread = threading.Thread(target=self._play, args=(on_sound,), name="recorded-speech")
+        self._thread.start()
+
+    def _play(self, on_sound: OnSound) -> None:
+        piece = int(AUDIO_RATE * _PIECE_SECONDS) * AUDIO_SAMPLE_BYTES
+        for start in range(0, len(self._pcm), piece):
+            if self._stopped.wait(_PIECE_SECONDS):
+                return
+            on_sound(self._pcm[start : start + piece])
+        self._on_end()
+
+    def stop(self) -> None:
+        self._stopped.set()
+        thread, self._thread = self._thread, None
+        if thread is not None and thread is not threading.current_thread():
+            thread.join()

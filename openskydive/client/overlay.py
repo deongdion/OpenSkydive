@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import gc
+import queue
 import sys
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
@@ -121,3 +124,76 @@ def screen_overlay(root: tk.Tk, schedule: Callable[[Callable[[], None]], None]) 
 
         return ScreenOverlay(root, schedule, virtual_screen(), make_overlay)
     return None
+
+
+class BackgroundOverlay:
+    """For a client without a window: a hidden Tk root on a thread of its own runs the overlay."""
+
+    _POLL_MS = 30
+
+    def __init__(self) -> None:
+        self._calls: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
+        self._overlay: Overlay | None = None
+        self.showing = False
+        """Something drawn is on the screen."""
+        self._failure: BaseException | None = None
+        self._started = threading.Event()
+        self._closing = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="overlay", daemon=True)
+        self._thread.start()
+        self._started.wait()
+        if self._failure is not None:
+            raise self._failure
+
+    @property
+    def supported(self) -> bool:
+        return self._overlay is not None
+
+    def draw(self, drawing: Drawing) -> None:
+        if self._overlay is not None:
+            self._overlay.draw(drawing)
+            self.showing = drawing.shape is not Shape.CLEAR
+
+    def clear(self) -> None:
+        if self._overlay is not None:
+            self._overlay.clear()
+            self.showing = False
+
+    def close(self) -> None:
+        self._closing.set()
+        self._thread.join()
+
+    def _run(self) -> None:
+        self._serve()
+        # Tk objects must be freed on the thread that made them, or Tcl aborts the process at exit.
+        gc.collect()
+
+    def _serve(self) -> None:
+        from .window import new_root
+
+        try:
+            root = new_root()
+            root.withdraw()
+            self._overlay = screen_overlay(root, self._calls.put)
+        except Exception as error:
+            self._failure = error
+            self._started.set()
+            return
+        self._started.set()
+
+        def drain() -> None:
+            while True:
+                try:
+                    call = self._calls.get_nowait()
+                except queue.Empty:
+                    break
+                call()
+            if self._closing.is_set():
+                root.destroy()
+            else:
+                root.after(self._POLL_MS, drain)
+
+        root.after(self._POLL_MS, drain)
+        root.mainloop()
+        self._overlay = None
+        self.showing = False

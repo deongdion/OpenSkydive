@@ -52,6 +52,7 @@ Type a request in the window, for example *"Open Notepad and write a shopping li
 |---|---|
 | `openskydive client` | Open the client window |
 | `openskydive client --request "..."` | Run one request without the window. Actions the safety check blocks are declined |
+| `openskydive client --request-audio speech.wav` | The same, spoken: a 16 kHz mono 16-bit WAV file stands in for the microphone |
 | `openskydive server` | Run the server |
 | `openskydive protocol` | Print the JSON Schema of the messages between client and server |
 
@@ -84,7 +85,7 @@ The model is downloaded on first use. Measured on a 6-core desktop CPU (Ryzen 5 
 
 ### Drawing on the screen
 
-When you ask to be shown something, the model can draw boxes, arrows and labels over your screen. Clicks go through the drawings, screenshots leave them out, and Stop clears them. Windows only for now.
+When you ask to be shown something, the model can draw boxes, arrows and labels over your screen. Clicks go through the drawings, screenshots leave them out, and Stop clears them. With `--request`, a drawing stays after the request until you next use the mouse or keyboard. Windows only for now.
 
 ### macOS permissions
 

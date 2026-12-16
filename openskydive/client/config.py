@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from .connection import ConnectionSettings
@@ -25,6 +26,7 @@ class Settings:
     inputs: InputSettings
     display: int
     request: str | None
+    request_audio: Path | None
     verbose: bool
 
     @property
@@ -54,7 +56,13 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
     parser.add_argument("--display", type=int, default=0, help="display number, starting at 0")
     parser.add_argument("--fps", type=int, default=15, help="pictures per second (default: %(default)s)")
     parser.add_argument("--qp", type=int, default=23, help="H.264 quantizer, lower is sharper")
-    parser.add_argument("--request", help="run one request without a window, then exit")
+    once = parser.add_mutually_exclusive_group()
+    once.add_argument("--request", help="run one request without a window, then exit")
+    once.add_argument(
+        "--request-audio",
+        type=Path,
+        help="like --request, but spoken: a 16 kHz mono 16-bit WAV file played in place of the microphone",
+    )
     parser.add_argument("--verbose", action="store_true")
     options = parser.parse_args(arguments)
 
@@ -75,5 +83,6 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
         inputs=InputSettings(pointer_speed=5_000, pointer_interval=0.008, press_seconds=0.03, text_chunk=16),
         display=options.display,
         request=options.request,
+        request_audio=options.request_audio,
         verbose=options.verbose,
     )

@@ -123,6 +123,7 @@ class ClientSession:
     ) -> None:
         self._settings = connection
         self._view = view
+        self.activity = activity
         self._loop = asyncio.get_running_loop()
         self._ledger = FrameLedger(ledger_capacity)
         self._video = VideoPipeline(open_source, video, self._ledger, self._frame_ready)

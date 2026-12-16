@@ -50,6 +50,11 @@ class UserActivity:
                 # Not a count: one release that never arrives (secure desktop) would block the model forever.
                 self._pressed = False
 
+    def last_us(self) -> int:
+        """When the person last did anything; -1 if never."""
+        with self._lock:
+            return max(self._last.values(), default=-1)
+
     def conflicts(self, command: Command, holding: bool, since_us: int) -> bool:
         actions = conflicting_actions(command, holding)
         with self._lock:

@@ -55,7 +55,7 @@ _ROOT_ATTEMPTS = 5
 _ROOT_RETRY_SECONDS = 0.2
 
 
-def _new_root() -> tk.Tk:
+def new_root() -> tk.Tk:
     # Tcl reads its init.tcl at start. On Windows that read has failed with "couldn't read file ...:
     # No error" (seen twice on CI runners), which fits a file briefly held by another process such
     # as a virus scanner or a second Tcl starting at the same time. It has not been reproduced here.
@@ -76,7 +76,7 @@ class MainWindow:
         self._post = post
         self._updates: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
         self._approval: _Approval | None = None
-        self._root = root = _new_root()
+        self._root = root = new_root()
         root.title("OpenSkydive")
         root.minsize(380, 320)
         root.columnconfigure(0, weight=1)

@@ -1,12 +1,19 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
+import threading
+import time
+import wave
+from pathlib import Path
 
 import pytest
 
 from openskydive.client.activity import UserAction, UserActivity
 from openskydive.client.capture import CaptureError, open_screen
 from openskydive.client.config import parse_settings
+from openskydive.client.microphone import MicrophoneError, RecordedSpeech
 from openskydive.protocol.commands import Click, Inspect, Move, Point, PressKey, Wait
 
 AT = Point(x=1, y=1)
@@ -147,7 +154,7 @@ def test_window_root_is_retried_when_tcl_cannot_read_its_files(monkeypatch: pyte
 
     monkeypatch.setattr(window.tk, "Tk", flaky)
     monkeypatch.setattr(window, "_ROOT_RETRY_SECONDS", 0)
-    assert window._new_root() == "root"
+    assert window.new_root() == "root"
     assert len(made) == 3
 
 
@@ -161,4 +168,50 @@ def test_window_root_other_errors_are_not_retried(monkeypatch: pytest.MonkeyPatc
 
     monkeypatch.setattr(window.tk, "Tk", broken)
     with pytest.raises(tk.TclError, match="no display"):
-        window._new_root()
+        window.new_root()
+
+
+def test_recorded_speech_plays_in_real_time_then_ends(tmp_path: Path) -> None:
+    path = tmp_path / "speech.wav"
+    with wave.open(str(path), "wb") as file:
+        file.setnchannels(1)
+        file.setsampwidth(2)
+        file.setframerate(16_000)
+        file.writeframes(b"\x01\x00" * 4_000)  # 0.25 s
+    pieces: list[bytes] = []
+    ended = threading.Event()
+    speech = RecordedSpeech(path, ended.set)
+    started = time.monotonic()
+    speech.start(pieces.append)
+    assert ended.wait(3)
+    assert time.monotonic() - started >= 0.25
+    speech.stop()
+    assert b"".join(pieces) == b"\x01\x00" * 4_000
+    assert [len(piece) for piece in pieces] == [3_200, 3_200, 1_600]
+
+
+def test_recorded_speech_must_be_what_the_server_expects(tmp_path: Path) -> None:
+    path = tmp_path / "stereo.wav"
+    with wave.open(str(path), "wb") as file:
+        file.setnchannels(2)
+        file.setsampwidth(2)
+        file.setframerate(44_100)
+        file.writeframes(b"\x00" * 400)
+    with pytest.raises(MicrophoneError, match="16000 Hz"):
+        RecordedSpeech(path, lambda: None)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="drawing over the screen is Windows only")
+def test_a_client_without_a_window_draws_and_exits_cleanly() -> None:
+    """Tk objects freed on the wrong thread make Tcl abort the process at exit."""
+    script = (
+        "from openskydive.client.overlay import BackgroundOverlay, Drawing\n"
+        "from openskydive.protocol.commands import Shape\n"
+        "overlay = BackgroundOverlay()\n"
+        "assert overlay.supported\n"
+        "overlay.draw(Drawing(Shape.LABEL, (10, 10), None, 'x'))\n"
+        "assert overlay.showing\n"
+        "overlay.close()\n"
+    )
+    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
+    assert (done.returncode, done.stderr) == (0, "")
