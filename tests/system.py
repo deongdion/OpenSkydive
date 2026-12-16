@@ -336,8 +336,16 @@ async def test_reaching_the_approval_card_does_not_cancel_what_was_approved(star
     system.user_does(UserAction.POINTER_RELEASE)
     system.client.decide(check, True)
     assert await system.outcome() is TurnOutcome.COMPLETED
-    assert system.input.focus == ["remember", "restore"]
+    # The client keeps noting the application in front; the approval gives the keyboard back to it.
+    assert system.input.focus.count("restore") == 1 and system.input.focus[0] == "remember"
     assert len(system.input.events) == 2
+
+
+async def test_a_request_typed_in_the_window_gives_the_keyboard_back(start) -> None:
+    system = await start(LOOK, says("done"))
+    system.input.own_focus = True
+    assert await system.ask("type here") is TurnOutcome.COMPLETED
+    assert "restore" in system.input.focus
 
 
 async def test_looking_and_pointing_need_no_safety_check(start) -> None:

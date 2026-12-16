@@ -52,6 +52,9 @@ from .video import SourceFactory, VideoPipeline, VideoSettings
 
 log = logging.getLogger(__name__)
 
+_FOCUS_POLL_S = 0.5
+"""How often the client notes which other application has the keyboard, to give it back on a request."""
+
 
 class ConnectionState(StrEnum):
     CONNECTING = "connecting"
@@ -153,6 +156,10 @@ class ClientSession:
         self.executor.set_revision(self._revision)
         self._unaccepted = InputText(revision=self._revision, text=text)
         self._busy = True
+        if self._backend.owns_focus():
+            # Typed into this window: give the keyboard back to the application used before, or the
+            # model's first key would be refused as aimed at OpenSkydive.
+            self._backend.restore_focus()
         if self._limits is not None and self._socket is not None:
             self._start_working()
             self._send(self._unaccepted)
@@ -276,6 +283,7 @@ class ClientSession:
     async def run(self) -> None:
         failures = 0
         self._view.state_changed(ConnectionState.CONNECTING)
+        tracking = asyncio.create_task(self._track_focus(), name="focus")
         try:
             async with aiohttp.ClientSession() as http:
                 while True:
@@ -292,9 +300,15 @@ class ClientSession:
         except FatalConnectionError as error:
             self._view.failed(str(error))
         finally:
+            tracking.cancel()
             self._video.close()
             await self.executor.close()
             self._view.state_changed(ConnectionState.CLOSED)
+
+    async def _track_focus(self) -> None:
+        while True:
+            self._backend.remember_focus()  # Keeps the last application other than this one.
+            await asyncio.sleep(_FOCUS_POLL_S)
 
     async def _connect_once(self, http: aiohttp.ClientSession) -> bool:
         """Serve one connection until it ends. Returns whether a session was established."""
