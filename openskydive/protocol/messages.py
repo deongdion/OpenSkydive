@@ -11,7 +11,7 @@ from .commands import Command, CommandStatus, Point, ReasonCode
 from .geometry import ImageLimits
 from .wire import wire
 
-PROTOCOL_VERSION: Final = 1
+PROTOCOL_VERSION: Final = 2
 MAX_MESSAGE_BYTES: Final = 64 * 1024
 MAX_REQUEST_CHARS: Final = 8_192
 # Keeps one delta far below MAX_MESSAGE_BYTES even if every character is escaped.
@@ -24,6 +24,8 @@ class MessageType(StrEnum):
     TURN_CANCEL = "turn.cancel"
     SAFETY_DECISION = "safety.decision"
     COMMAND_RESULT = "command.result"
+    VOICE_END = "voice.end"
+    VOICE_HEARD = "voice.heard"
     SESSION_CREATED = "session.created"
     INPUT_ACCEPTED = "input.accepted"
     TURN_STARTED = "turn.started"
@@ -113,8 +115,18 @@ class CommandResult:
     finished_at_us: int = Field(description="Client clock; compare only with frame capture times.")
 
 
+@wire
+class VoiceEnd:
+    """The person stopped speaking. `pieces` audio messages of this revision came before."""
+
+    type: Literal[MessageType.VOICE_END] = MessageType.VOICE_END
+    revision: int = Field(ge=1)
+    pieces: int = Field(ge=0)
+
+
 ClientMessage = Annotated[
-    SessionStart | InputText | TurnCancel | SafetyDecision | CommandResult, Field(discriminator="type")
+    SessionStart | InputText | TurnCancel | SafetyDecision | CommandResult | VoiceEnd,
+    Field(discriminator="type"),
 ]
 
 
@@ -128,6 +140,17 @@ class SessionCreated:
     resumed: bool
     revision: int
     image_limits: ImageLimits
+    speech: bool = False
+    """The server turns speech into requests."""
+
+
+@wire
+class VoiceHeard:
+    """What the server understood. Empty when it heard no words; otherwise it is request `revision`."""
+
+    type: Literal[MessageType.VOICE_HEARD] = MessageType.VOICE_HEARD
+    revision: int
+    text: str = Field(max_length=MAX_REQUEST_CHARS)
 
 
 @wire
@@ -225,6 +248,7 @@ ServerMessage = Annotated[
     | SafetyStarted
     | SafetyFinished
     | FrameAck
+    | VoiceHeard
     | ServerError,
     Field(discriminator="type"),
 ]

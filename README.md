@@ -7,6 +7,8 @@ Works with Claude computer use out of the box, and with other vision models behi
 - **Live screen** streamed as H.264 over WebSocket, not a screenshot per step
 - **You come first**: touching the mouse or keyboard stops conflicting actions at once
 - **Safety check** by a separate model call before anything that can change the screen
+- **Speak or type** your request; speech is recognised by Whisper on your own server
+- **Points things out**: the model can draw boxes, arrows and labels over your screen
 - **Windows and macOS** clients, one Python package
 
 OpenSkydive is an independent project, not affiliated with OpenAI. It follows the design of Skydive (live screen streaming, commands tied to the frame the model saw, the user taking precedence, a safety check before actions) but shares no code with it and does not work with its servers.
@@ -69,6 +71,21 @@ uv run openskydive server --api compatible --model <model>
 
 A proxy that forwards to Claude itself keeps the full computer-use tool: leave out `--api compatible`. If the proxy adds its own prompt-caching marks, the API refuses requests with more than four; start the server with `--caching off` so it adds none.
 
+### Speaking requests
+
+Install the extras, start the server with a Whisper model, and hold **Hold to speak** in the client window while you talk. The microphone records only while the button is held.
+
+```sh
+uv sync --extra speech --extra microphone
+uv run openskydive server --speech-model small --speech-compute int8
+```
+
+The model is downloaded on first use. Measured on a 6-core desktop CPU (Ryzen 5 5600G) with `small` and `int8`, 3–5 seconds of speech took 3.7–4.4 seconds to recognise; `float32` took 5.1–7.0 seconds. On an NVIDIA GPU, use `--speech-device cuda --speech-model large-v3-turbo`.
+
+### Drawing on the screen
+
+When you ask to be shown something, the model can draw boxes, arrows and labels over your screen. Clicks go through the drawings, screenshots leave them out, and Stop clears them. Windows only for now.
+
 ### macOS permissions
 
 Grant the terminal (or Python) **Accessibility**, **Input Monitoring** and **Screen Recording** in System Settings → Privacy & Security.
@@ -87,6 +104,7 @@ mouse, keyboard ←── WebSocket (JSON) ────────── comman
 - Each command carries the frame the model saw. If you used the mouse or keyboard since then, or the screen changed, the client skips it and tells the model why.
 - If one command in a batch fails, the rest are skipped.
 - Long conversations are compacted by the API so screenshots do not exceed the request size limit. With `--api compatible`, older screenshots are dropped from the history instead.
+- A spoken request streams to the server in 0.1-second pieces while you speak, and is recognised when you let go. If a piece is lost to a reconnect, you are asked to say it again rather than the server acting on part of it.
 - If the connection drops, held keys and buttons are released. The task resumes if the client reconnects within two minutes.
 
 ## Security
@@ -95,7 +113,7 @@ mouse, keyboard ←── WebSocket (JSON) ────────── comman
 - **Self-approval is blocked.** The model cannot operate the OpenSkydive window.
 - **The server controls the client.** The client carries out whatever the server sends. Run the client only against a server you trust, and keep the token secret: anyone with it can operate the desktop.
 - **Local by default.** The server listens on `127.0.0.1`, requires a token and rejects connections from web pages. To use it across machines, put it behind a TLS proxy; the client refuses plain `http` to remote hosts unless given `--allow-insecure`.
-- **Data.** Screenshots the model requests go to the model provider. The server stores requests, replies, commands and typed text, unencrypted, in `~/.openskydive/record.sqlite3` for 30 days (`--retention-days`). On macOS and Linux only your user can read the file. The screen itself is not stored.
+- **Data.** Screenshots the model requests go to the model provider. Speech is recognised on the server itself and not stored; the recognised text is stored like a typed request. The server stores requests, replies, commands and typed text, unencrypted, in `~/.openskydive/record.sqlite3` for 30 days (`--retention-days`). On macOS and Linux only your user can read the file. The screen itself is not stored.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
@@ -134,6 +152,8 @@ On slower links quality is kept and the frame rate drops: a continuously scrolli
 | Detecting user input | Raw Input | event tap |
 | Unit and integration tests in CI | ✅ Python 3.11–3.13 | ✅ |
 | Real mouse and keyboard tested | ✅ | ❌ not yet |
+| Drawing on the screen | ✅ | ❌ not yet |
+| Spoken requests | built; not yet tried with a real microphone | built; not yet tried with a real microphone |
 
 **Limitations**
 

@@ -20,6 +20,7 @@ from aiohttp import web
 from .app import Service, ServiceSettings
 from .model.claude import Caching, ClaudeGuardian, ClaudeModel, ClaudeSettings, Effort, has_credentials
 from .model.compatible import CompatibleGuardian, CompatibleModel
+from .speech import SpeechError, WhisperSettings, WhisperTranscriber
 from .store import Store
 
 TOKEN_VARIABLE = "OPENSKYDIVE_TOKEN"
@@ -44,6 +45,7 @@ class Settings:
     api: ApiKind
     service: ServiceSettings
     token_is_new: bool
+    speech: WhisperSettings | None
 
 
 def parse_settings(arguments: list[str] | None = None) -> Settings:
@@ -70,6 +72,15 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
     )
     parser.add_argument("--guardian-model", help="model of the safety check (default: the same as --model)")
     parser.add_argument("--no-guardian", action="store_true", help="run steps without a safety check")
+    parser.add_argument(
+        "--speech-model",
+        help="take spoken requests, recognised by this Whisper model on this machine, such as small or "
+        "large-v3-turbo (needs the speech extra; downloaded on first use)",
+    )
+    parser.add_argument("--speech-device", default="auto", help="cpu, cuda or auto (default: auto)")
+    parser.add_argument(
+        "--speech-compute", default="default", help="number format, such as int8 (faster on a CPU) or float16"
+    )
     parser.add_argument("--step-limit", type=int, default=200, help="model replies per turn")
     parser.add_argument("--max-sessions", type=int, default=8)
     options = parser.parse_args(arguments)
@@ -103,6 +114,9 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
             step_limit=options.step_limit,
         ),
         token_is_new=token is None,
+        speech=None
+        if options.speech_model is None
+        else WhisperSettings(options.speech_model, options.speech_device, options.speech_compute),
     )
 
 
@@ -131,7 +145,13 @@ async def serve(settings: Settings) -> None:
     model_type = CompatibleModel if compatible else ClaudeModel
     guardian_type = CompatibleGuardian if compatible else ClaudeGuardian
     guardian = guardian_type(client, settings.guardian) if settings.guardian else None
-    service = Service(settings.service, model_type(client, settings.operator), guardian, store)
+    transcriber = None
+    if settings.speech is not None:
+        try:
+            transcriber = await WhisperTranscriber.load(settings.speech)
+        except SpeechError as error:
+            sys.exit(str(error))
+    service = Service(settings.service, model_type(client, settings.operator), guardian, store, transcriber)
     runner = web.AppRunner(service.application())
     await runner.setup()
     purge = asyncio.create_task(_purge_regularly(store, settings.retention_days, service))

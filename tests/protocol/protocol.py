@@ -6,6 +6,7 @@ from openskydive.protocol.geometry import ImageLimits, Size
 from openskydive.protocol.keys import KeyChord, KeyParseError, Modifier, NamedKey
 from openskydive.protocol.messages import CommandBegin, decode_server, encode_server
 from openskydive.protocol.video import (
+    AudioMessage,
     BinaryFormatError,
     BinaryKind,
     FrameMessage,
@@ -93,3 +94,22 @@ def test_commands_round_trip(command: object) -> None:
 def test_extra_fields_are_rejected() -> None:
     with pytest.raises(ValidationError):
         decode_server('{"type":"turn.started","surprise":1}')
+
+
+def test_audio_round_trip() -> None:
+    message = AudioMessage(revision=3, sequence=7, pcm=b"\x01\x00\xff\x7f")
+    assert unpack_binary(message.pack()) == message
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        AudioMessage(3, 0, b"\x01").pack(),  # half a sample
+        AudioMessage(3, 0, b"").pack(),
+        AudioMessage(0, 0, b"\x00\x00").pack(),  # revisions start at 1
+        bytes([BinaryKind.AUDIO, 0]),
+    ],
+)
+def test_malformed_audio_is_refused(data: bytes) -> None:
+    with pytest.raises(BinaryFormatError):
+        unpack_binary(data)

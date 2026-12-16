@@ -5,9 +5,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import time
 import uuid
+from dataclasses import dataclass, field
 
 from openskydive.protocol.messages import (
+    MAX_REQUEST_CHARS,
     AssistantText,
     ClientMessage,
     CommandResult,
@@ -26,11 +29,20 @@ from openskydive.protocol.messages import (
     TurnFinished,
     TurnOutcome,
     TurnStarted,
+    VoiceEnd,
+    VoiceHeard,
+)
+from openskydive.protocol.video import (
+    AUDIO_RATE,
+    AUDIO_SAMPLE_BYTES,
+    MAX_SPEECH_BYTES,
+    AudioMessage,
 )
 
 from .agent import Agent, AgentHooks, Request
 from .model.base import Guardian, Model, ModelError, Verdict
 from .remote import DesktopError, Outbox, RemoteDesktop
+from .speech import Transcriber
 from .store import EventKind, Store
 
 log = logging.getLogger(__name__)
@@ -38,6 +50,14 @@ log = logging.getLogger(__name__)
 # Keeps a message below the protocol's limit even if every character needs escaping.
 _TEXT_PIECE = 8_000
 _CARD_TEXT = 2_000
+
+
+@dataclass(slots=True)
+class _Speech:
+    revision: int
+    pieces: int = 0
+    pcm: bytearray = field(default_factory=bytearray)
+    complete: bool = True
 
 
 class Session:
@@ -51,6 +71,7 @@ class Session:
         frame_seconds: float,
         answer_seconds: float,
         step_limit: int,
+        transcriber: Transcriber | None = None,
     ) -> None:
         self.id = uuid.uuid4().hex
         """Secret: whoever knows it can resume the session."""
@@ -68,6 +89,9 @@ class Session:
         self._closing = False
         self._question: SafetyFinished | None = None
         self._answer: asyncio.Future[bool] | None = None
+        self._transcriber = transcriber
+        self._speech: _Speech | None = None
+        self._hearing: set[asyncio.Task[None]] = set()
 
     # Connection
 
@@ -79,6 +103,7 @@ class Session:
                 resumed=resumed,
                 revision=self._revision,
                 image_limits=self.desktop.image_limits,
+                speech=self._transcriber is not None,
             )
         )
         if self._question is not None:
@@ -92,6 +117,9 @@ class Session:
 
     async def close(self) -> None:
         self._closing = True
+        for task in self._hearing:
+            task.cancel()
+        await asyncio.gather(*self._hearing, return_exceptions=True)
         if self._turn is not None:
             self._turn.cancel()
             await asyncio.gather(self._turn, return_exceptions=True)
@@ -113,6 +141,8 @@ class Session:
                 current = self._question is not None and self._question.check_id == check_id
                 if current and self._answer is not None and not self._answer.done():
                     self._answer.set_result(approved)
+            case VoiceEnd():
+                self._voice_ended(message)
             case SessionStart():
                 self.desktop.send(
                     ServerError(code=ErrorCode.INVALID_MESSAGE, message="the session has already started")
@@ -130,6 +160,56 @@ class Session:
             if self._turn is None:
                 self._turn = asyncio.create_task(self._work(), name=f"turn-{self.label}")
         self.desktop.send(InputAccepted(revision=message.revision))
+
+    # Speech
+
+    def received_audio(self, message: AudioMessage) -> None:
+        if self._transcriber is None or message.revision <= self._revision:
+            return
+        speech = self._speech
+        if speech is None or speech.revision != message.revision:
+            speech = self._speech = _Speech(message.revision)
+        if not speech.complete or message.sequence != speech.pieces:
+            # A piece is missing (the connection changed while the person spoke): what is left is not
+            # what they said.
+            speech.complete = False
+            return
+        speech.pieces += 1
+        speech.pcm += message.pcm
+        if len(speech.pcm) > MAX_SPEECH_BYTES:
+            speech.complete = False
+
+    def _voice_ended(self, message: VoiceEnd) -> None:
+        speech, self._speech = self._speech, None
+        if self._transcriber is None:
+            self._fail(ErrorCode.INVALID_MESSAGE, "this server does not take speech")
+            self.desktop.send(VoiceHeard(revision=message.revision, text=""))
+            return
+        if speech is None or speech.revision != message.revision:
+            speech = _Speech(message.revision)
+        if not speech.complete or speech.pieces != message.pieces:
+            self._fail(ErrorCode.INVALID_MESSAGE, "part of the recording was lost; please say it again")
+            self.desktop.send(VoiceHeard(revision=message.revision, text=""))
+            return
+        task = asyncio.create_task(self._hear(self._transcriber, speech), name=f"hear-{self.label}")
+        self._hearing.add(task)
+        task.add_done_callback(self._hearing.discard)
+
+    async def _hear(self, transcriber: Transcriber, speech: _Speech) -> None:
+        started = time.monotonic()
+        try:
+            text = (await transcriber.transcribe(bytes(speech.pcm)))[:MAX_REQUEST_CHARS] if speech.pcm else ""
+        except Exception:
+            log.exception("session %s: speech recognition failed", self.label)
+            self._fail(ErrorCode.INTERNAL, "the speech could not be recognised")
+            text = ""
+        seconds = len(speech.pcm) / (AUDIO_RATE * AUDIO_SAMPLE_BYTES)
+        log.info(
+            "session %s: heard %.1f s of speech in %.2f s", self.label, seconds, time.monotonic() - started
+        )
+        self.desktop.send(VoiceHeard(revision=speech.revision, text=text))
+        if text:
+            await self._request(InputText(revision=speech.revision, text=text))
 
     # Turn
 

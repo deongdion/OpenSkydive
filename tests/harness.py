@@ -20,6 +20,7 @@ from openskydive.client.capture import CapturedImage
 from openskydive.client.clock import now_us
 from openskydive.client.connection import ClientSession, ConnectionSettings, ConnectionState
 from openskydive.client.executor import InputSettings
+from openskydive.client.microphone import Microphone, OnSound
 from openskydive.client.video import VideoSettings
 from openskydive.protocol.commands import MouseButton
 from openskydive.protocol.geometry import ImageLimits, Rect
@@ -38,6 +39,7 @@ from openskydive.server.model.base import (
     Usage,
     Verdict,
 )
+from openskydive.server.speech import Transcriber
 from openskydive.server.store import Store
 
 TOKEN = "test-token"
@@ -192,6 +194,8 @@ class RecordingView:
         self.outcomes: asyncio.Queue[TurnOutcome] = asyncio.Queue()
         self.approvals: asyncio.Queue[str] = asyncio.Queue()
         self.failures: list[str] = []
+        self.speech = False
+        self.heard: list[str] = []
 
     def state_changed(self, state: ConnectionState) -> None:
         self.states.append(state)
@@ -207,6 +211,12 @@ class RecordingView:
 
     def failed(self, message: str) -> None:
         self.failures.append(message)
+
+    def speech_available(self, available: bool) -> None:
+        self.speech = available
+
+    def voice_heard(self, text: str) -> None:
+        self.heard.append(text)
 
 
 @dataclass
@@ -259,6 +269,8 @@ async def start(tmp_path: Path) -> AsyncIterator[Callable[..., object]]:
         desktop: Desktop | None = None,
         url: str | None = None,
         heartbeat: float = 5,
+        transcriber: Transcriber | None = None,
+        microphone: Microphone | None = None,
     ) -> System:
         model = ScriptedModel(list(script))
         store = Store(tmp_path / "record.sqlite3")
@@ -272,7 +284,7 @@ async def start(tmp_path: Path) -> AsyncIterator[Callable[..., object]]:
             heartbeat=5,
             step_limit=20,
         )
-        service = Service(settings, model, guardian, store)
+        service = Service(settings, model, guardian, store, transcriber)
         runner = web.AppRunner(service.application(), shutdown_timeout=1)
         await runner.setup()
         site = web.TCPSite(runner, "127.0.0.1", 0)
@@ -293,6 +305,7 @@ async def start(tmp_path: Path) -> AsyncIterator[Callable[..., object]]:
             activity=activity,
             view=view,
         )
+        client.microphone = microphone
         running = asyncio.create_task(client.run())
 
         async def stop() -> None:
@@ -307,3 +320,35 @@ async def start(tmp_path: Path) -> AsyncIterator[Callable[..., object]]:
     yield build
     for stop in cleanup:
         await stop()  # type: ignore[misc]
+
+
+class FakeMicrophone:
+    """Hands the test the callback, which it calls as the audio thread would."""
+
+    def __init__(self) -> None:
+        self.on_sound: OnSound | None = None
+        self.stops = 0
+
+    def start(self, on_sound: OnSound) -> None:
+        self.on_sound = on_sound
+
+    def stop(self) -> None:
+        self.on_sound = None
+        self.stops += 1
+
+    def speak(self, pcm: bytes) -> None:
+        assert self.on_sound is not None, "not recording"
+        thread = threading.Thread(target=self.on_sound, args=(pcm,))
+        thread.start()
+        thread.join()
+
+
+class FakeTranscriber:
+    """Hears the bytes it was sent as UTF-8 text, so a test can say what was spoken."""
+
+    def __init__(self) -> None:
+        self.heard: list[bytes] = []
+
+    async def transcribe(self, pcm: bytes) -> str:
+        self.heard.append(pcm)
+        return pcm.decode().strip()

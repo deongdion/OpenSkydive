@@ -20,6 +20,7 @@ _STATE_TEXT = {
     ConnectionState.CONNECTING: "Connecting…",
     ConnectionState.READY: "Ready. Your screen is not being sent.",
     ConnectionState.WORKING: "Working. Your screen is being sent. Use the mouse or keyboard to take over.",
+    ConnectionState.LISTENING: "Listening. Release the button when you are done.",
     ConnectionState.RECONNECTING: "Connection lost. Reconnecting…",
     ConnectionState.CLOSED: "Not connected.",
 }
@@ -106,8 +107,12 @@ class MainWindow:
         self._entry.grid(row=0, column=0, sticky="ew")
         self._entry.bind("<Return>", self._submit_key)
         ttk.Button(composer, text="Send", command=self._submit).grid(row=0, column=1, sticky="ns")
+        # Hold to speak, like a walkie-talkie: what is said while it is down becomes the request.
+        self._speak = ttk.Button(composer, text="Hold to speak")
+        self._speak.bind("<ButtonPress-1>", lambda _: self._post(lambda session: session.start_voice()))
+        self._speak.bind("<ButtonRelease-1>", lambda _: self._post(lambda session: session.end_voice()))
         ttk.Button(composer, text=f"Stop ({stop_hint})", command=self._stop).grid(
-            row=1, column=0, columnspan=2, sticky="ew", pady=(8, 0)
+            row=1, column=0, columnspan=3, sticky="ew", pady=(8, 0)
         )
         root.after(_POLL_MS, self._drain)
         self.overlay = screen_overlay(root, self._updates.put)
@@ -164,6 +169,18 @@ class MainWindow:
 
     def failed(self, message: str) -> None:
         self._updates.put(lambda: self._write(Speaker.NOTICE, message))
+
+    def speech_available(self, available: bool) -> None:
+        self._updates.put(lambda: self._show_speak(available))
+
+    def voice_heard(self, text: str) -> None:
+        self._updates.put(lambda: self._write(Speaker.USER, text))
+
+    def _show_speak(self, available: bool) -> None:
+        if available:
+            self._speak.grid(row=0, column=2, sticky="ns", padx=(4, 0))
+        else:
+            self._speak.grid_remove()
 
     # Tk thread
 

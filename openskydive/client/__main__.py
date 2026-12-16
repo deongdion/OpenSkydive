@@ -53,6 +53,12 @@ class ConsoleView:
     def failed(self, message: str) -> None:
         print(message, file=sys.stderr)
 
+    def speech_available(self, available: bool) -> None:
+        pass
+
+    def voice_heard(self, text: str) -> None:
+        print(f"> {text}", file=sys.stderr)
+
 
 def build_session(
     settings: Settings, view: SessionView, backend: InputBackend, monitor: ActivityMonitor
@@ -110,6 +116,7 @@ async def _run_request(settings: Settings, request: str) -> TurnOutcome:
 
 
 def _run_window(settings: Settings) -> None:
+    from .microphone import open_microphone
     from .window import MainWindow
 
     backend, monitor = open_desktop()
@@ -130,6 +137,8 @@ def _run_window(settings: Settings) -> None:
         try:
             session = build_session(settings, window, backend, monitor)
             session.executor.overlay = window.overlay
+            # Records only while "Hold to speak" is held down.
+            session.microphone = open_microphone()
         except Exception as error:
             # Otherwise the window would wait for a connection that never starts.
             log.exception("could not start")

@@ -10,6 +10,11 @@ from typing import ClassVar, Final
 MAX_BINARY_BYTES: Final = 32 * 1024 * 1024
 MAX_DISPLAY_EDGE: Final = 16_384
 """Longest display edge a client may report (an 8K display is 7680)."""
+AUDIO_RATE: Final = 16_000
+"""Samples per second of speech: mono, signed 16-bit little-endian. What speech recognition expects."""
+AUDIO_SAMPLE_BYTES: Final = 2
+MAX_SPEECH_SECONDS: Final = 120
+MAX_SPEECH_BYTES: Final = AUDIO_RATE * AUDIO_SAMPLE_BYTES * MAX_SPEECH_SECONDS
 
 
 class BinaryKind(IntEnum):
@@ -21,10 +26,12 @@ class BinaryKind(IntEnum):
     """No payload: the screen still looks like the previous frame."""
     INSPECTION = 4
     """Lossless PNG answering the `inspect` command whose id follows the header."""
+    AUDIO = 5
+    """A piece of the person's speech, while they speak."""
 
     @property
     def is_frame(self) -> bool:
-        return self is not BinaryKind.INSPECTION
+        return self in (BinaryKind.KEYFRAME, BinaryKind.DELTA_FRAME, BinaryKind.UNCHANGED)
 
 
 class BinaryFormatError(ValueError):
@@ -84,7 +91,38 @@ class InspectionMessage:
         return cls(command_id, png)
 
 
-def unpack_binary(data: bytes) -> FrameMessage | InspectionMessage:
-    if data[:1] == bytes([BinaryKind.INSPECTION]):
-        return InspectionMessage.unpack(data)
+@dataclass(frozen=True, slots=True)
+class AudioMessage:
+    """Piece `sequence` (from 0) of the speech that becomes request `revision`."""
+
+    revision: int
+    sequence: int
+    pcm: bytes
+
+    _HEADER: ClassVar[struct.Struct] = struct.Struct(">BII")
+
+    def pack(self) -> bytes:
+        return self._HEADER.pack(BinaryKind.AUDIO, self.revision, self.sequence) + self.pcm
+
+    @classmethod
+    def unpack(cls, data: bytes) -> AudioMessage:
+        try:
+            kind, revision, sequence = cls._HEADER.unpack_from(data)
+        except struct.error as error:
+            raise BinaryFormatError("malformed audio message") from error
+        pcm = data[cls._HEADER.size :]
+        if kind != BinaryKind.AUDIO or revision < 1 or not pcm or len(pcm) % AUDIO_SAMPLE_BYTES:
+            raise BinaryFormatError("malformed audio message")
+        return cls(revision, sequence, pcm)
+
+
+BinaryMessage = FrameMessage | InspectionMessage | AudioMessage
+
+
+def unpack_binary(data: bytes) -> BinaryMessage:
+    match data[:1]:
+        case b"\x04":
+            return InspectionMessage.unpack(data)
+        case b"\x05":
+            return AudioMessage.unpack(data)
     return FrameMessage.unpack(data)

@@ -35,15 +35,18 @@ from openskydive.protocol.messages import (
     TurnFinished,
     TurnOutcome,
     TurnStarted,
+    VoiceEnd,
+    VoiceHeard,
     decode_server,
     encode_client,
 )
-from openskydive.protocol.video import FrameMessage, InspectionMessage
+from openskydive.protocol.video import MAX_SPEECH_BYTES, AudioMessage, FrameMessage, InspectionMessage
 
 from .activity import UserActivity
 from .desktop import InputBackend, current_platform
 from .executor import CommandExecutor, InputSettings
 from .frames import FrameLedger
+from .microphone import Microphone, MicrophoneError
 from .video import SourceFactory, VideoPipeline, VideoSettings
 
 log = logging.getLogger(__name__)
@@ -53,6 +56,8 @@ class ConnectionState(StrEnum):
     CONNECTING = "connecting"
     READY = "ready"
     WORKING = "working"
+    LISTENING = "listening"
+    """The microphone is recording a spoken request."""
     RECONNECTING = "reconnecting"
     CLOSED = "closed"
 
@@ -70,6 +75,14 @@ class SessionView(Protocol):
 
     def failed(self, message: str) -> None: ...
 
+    def speech_available(self, available: bool) -> None:
+        """Whether spoken requests work: this client can record and the server can recognise speech."""
+        ...
+
+    def voice_heard(self, text: str) -> None:
+        """What the server understood the person to say; it is now their request."""
+        ...
+
 
 @dataclass(frozen=True, slots=True)
 class ConnectionSettings:
@@ -78,6 +91,18 @@ class ConnectionSettings:
     heartbeat: float
     retry_base: float
     retry_max: float
+
+
+@dataclass(slots=True)
+class _Voice:
+    revision: int
+    pieces: int = 0
+    sent_bytes: int = 0
+    lost: bool = False
+    """A piece did not reach the server, so it would hear something else than what was said."""
+    released: bool = False
+    """The person let go of the button; pieces recorded before may still be on their way."""
+    ended: bool = False
 
 
 class FatalConnectionError(RuntimeError):
@@ -113,10 +138,14 @@ class ClientSession:
         self._busy = False
         self._stopping = False
         """Stop was pressed, and the server has not confirmed it yet."""
+        self.microphone: Microphone | None = None
+        self._speech = False
+        self._voice: _Voice | None = None
 
     # Actions of the person
 
     def request(self, text: str) -> None:
+        self._drop_voice()
         self._revision += 1
         self.executor.set_revision(self._revision)
         self._unaccepted = InputText(revision=self._revision, text=text)
@@ -125,7 +154,73 @@ class ClientSession:
             self._start_working()
             self._send(self._unaccepted)
 
+    def start_voice(self) -> None:
+        """Start recording a spoken request; `end_voice` sends it."""
+        if self.microphone is None or not self._speech or self._socket is None or self._voice is not None:
+            self._view.failed("Speaking is not available right now.")
+            return
+        self._revision += 1
+        self.executor.set_revision(self._revision)
+        voice = self._voice = _Voice(self._revision)
+        self._busy = True
+        try:
+
+            def on_sound(pcm: bytes) -> None:
+                self._loop.call_soon_threadsafe(self._sound, voice, pcm)
+
+            self.microphone.start(on_sound)
+        except MicrophoneError as error:
+            self._voice = None
+            self._busy = False
+            self._view.failed(str(error))
+            return
+        self._view.state_changed(ConnectionState.LISTENING)
+
+    def end_voice(self) -> None:
+        voice = self._voice
+        if voice is None or voice.released:
+            return
+        voice.released = True
+        if self.microphone is not None:
+            # Waits for the audio thread, whose last pieces are then queued on this loop: finish after them.
+            self.microphone.stop()
+        self._loop.call_soon(self._voice_released, voice)
+
+    def _voice_released(self, voice: _Voice) -> None:
+        if voice is not self._voice:
+            return
+        voice.ended = True
+        if voice.lost or voice.pieces == 0 or self._socket is None or self._limits is None:
+            self._voice = None
+            self._busy = False
+            self._view.failed("The recording did not reach the server. Please say it again.")
+            self._view.state_changed(ConnectionState.READY if self._socket else ConnectionState.RECONNECTING)
+            return
+        self._send(VoiceEnd(revision=voice.revision, pieces=voice.pieces))
+        # The screen goes while the speech is recognised, so the model has it when the turn starts.
+        self._start_working()
+
+    def _sound(self, voice: _Voice, pcm: bytes) -> None:
+        if voice is not self._voice or voice.ended or voice.lost:
+            return
+        if self._socket is None:
+            voice.lost = True
+            return
+        if voice.sent_bytes + len(pcm) > MAX_SPEECH_BYTES:
+            self.end_voice()
+            return
+        self._outbox.put_nowait(AudioMessage(voice.revision, voice.pieces, pcm).pack())
+        voice.pieces += 1
+        voice.sent_bytes += len(pcm)
+
+    def _drop_voice(self) -> None:
+        if self._voice is not None:
+            if self.microphone is not None:
+                self.microphone.stop()
+            self._voice = None
+
     def stop(self) -> None:
+        self._drop_voice()
         # Also refuses commands that the server sent before it learns about this.
         self.executor.set_revision(None)
         self.executor.stop()
@@ -236,6 +331,8 @@ class ClientSession:
         finally:
             self._socket = None
             self._limits = None
+            if self._voice is not None and not self._voice.ended:
+                self._voice.lost = True
             self._video.stop()
             self.executor.stop()
             writer.cancel()
@@ -272,12 +369,25 @@ class ClientSession:
                 pass
             case TurnFinished(outcome=outcome):
                 self._stopping = False
-                if self._busy and self._unaccepted is None:
+                if self._busy and self._unaccepted is None and self._voice is None:
                     self._finished(outcome)
+            case VoiceHeard(revision=revision, text=text):
+                if self._voice is not None and self._voice.ended and self._voice.revision == revision:
+                    self._voice = None
+                    if text:
+                        self._view.voice_heard(text)
+                    else:
+                        self._view.failed("No words were heard.")
+                        self._finished_listening()
             case ServerError(message=text, fatal=fatal):
                 if fatal:
                     raise FatalConnectionError(text)
                 self._view.failed(text)
+
+    def _finished_listening(self) -> None:
+        self._busy = False
+        self._video.stop()
+        self._view.state_changed(ConnectionState.READY)
 
     def _finished(self, outcome: TurnOutcome) -> None:
         self._busy = False
@@ -288,9 +398,12 @@ class ClientSession:
 
     def _session_created(self, message: SessionCreated) -> None:
         self._limits = message.image_limits
+        self._speech = message.speech
+        self._view.speech_available(message.speech and self.microphone is not None)
         if not message.resumed and self._session_id is not None:
             self._view.failed("the server no longer has the earlier conversation; a new one has started")
             self._stopping = False
+            self._drop_voice()
             if self._busy and self._unaccepted is None:
                 self._finished(TurnOutcome.FAILED)
         self._session_id = message.session_id

@@ -23,6 +23,7 @@ from openskydive.protocol.messages import (
 from openskydive.protocol.video import (
     MAX_BINARY_BYTES,
     MAX_DISPLAY_EDGE,
+    AudioMessage,
     BinaryFormatError,
     FrameMessage,
     unpack_binary,
@@ -32,6 +33,7 @@ from .model.base import Guardian, Model
 from .remote import Outbox
 from .screen import png_size
 from .session import Session
+from .speech import Transcriber
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -66,9 +68,15 @@ class _Entry:
 
 class Service:
     def __init__(
-        self, settings: ServiceSettings, model: Model, guardian: Guardian | None, store: Store
+        self,
+        settings: ServiceSettings,
+        model: Model,
+        guardian: Guardian | None,
+        store: Store,
+        transcriber: Transcriber | None = None,
     ) -> None:
         self._settings = settings
+        self._transcriber = transcriber
         self._model = model
         self._guardian = guardian
         self._store = store
@@ -191,6 +199,7 @@ class Service:
             frame_seconds=self._settings.frame_seconds,
             answer_seconds=self._settings.answer_seconds,
             step_limit=self._settings.step_limit,
+            transcriber=self._transcriber,
         )
         entry = self._entries[session.id] = _Entry(session, socket)
         await self._store.add_session(session.id, start.platform.value)
@@ -229,7 +238,9 @@ class Service:
             raise _Reject(ErrorCode.INVALID_MESSAGE, str(error)) from error
         # Pictures larger than the client was told to send would cost memory here and mislead the model.
         limits = session.desktop.image_limits
-        if isinstance(message, FrameMessage):
+        if isinstance(message, AudioMessage):
+            session.received_audio(message)
+        elif isinstance(message, FrameMessage):
             if not limits.accepts(Size(message.width, message.height)):
                 raise _Reject(ErrorCode.INVALID_MESSAGE, "the frame is larger than the image limits")
             await session.desktop.received_frame(message)
