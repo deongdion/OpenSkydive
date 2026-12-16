@@ -11,6 +11,7 @@ import asyncio
 import os
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -55,6 +56,47 @@ NAME, CHECK, SAVE, DELETE = (
 LIST = Rect(700, 120, 480, ROW * VISIBLE_ROWS)
 
 
+class Viewer:
+    """A window showing what the model sees and says, for a person watching a run."""
+
+    def __init__(self) -> None:
+        self.picture: Image.Image | None = None
+        self.title = ""
+        self.texts: list[tuple[str, bool]] = []
+        self._ready = threading.Event()
+        threading.Thread(target=self._run, daemon=True).start()
+        self._ready.wait()
+
+    def _run(self) -> None:
+        import tkinter as tk
+
+        from PIL import ImageTk
+
+        root = tk.Tk()
+        root.title("OpenSkydive: what the model sees (simulated screen)")
+        root.attributes("-topmost", True)
+        heading = tk.Label(root, font=("Segoe UI", 14, "bold"), anchor="w")
+        heading.pack(fill="x", padx=8, pady=4)
+        screen = tk.Label(root)
+        screen.pack()
+        notes = tk.Label(root, font=("Malgun Gothic", 11), anchor="nw", justify="left", wraplength=1260)
+        notes.pack(fill="x", padx=8, pady=6)
+        shown: list[ImageTk.PhotoImage] = []
+
+        def refresh() -> None:
+            heading.config(text=self.title)
+            if self.picture is not None:
+                shown[:] = [ImageTk.PhotoImage(self.picture)]
+                screen.config(image=shown[0])
+            lines = [("Model: " if final else "  note: ") + text for text, final in self.texts[-4:]]
+            notes.config(text="\n".join(lines))
+            root.after(66, refresh)
+
+        refresh()
+        self._ready.set()
+        root.mainloop()
+
+
 @dataclass
 class App:
     """A settings form with a file list. Doubles as the client's screen and input backend."""
@@ -73,6 +115,7 @@ class App:
     _cursor: tuple[int, int] = (640, 600)
     _codes: list[Modifier | NamedKey | str] = field(default_factory=list)
     _held: set[Modifier | NamedKey | str] = field(default_factory=set)
+    viewer: Viewer | None = None
 
     # Screen
 
@@ -119,6 +162,8 @@ class App:
         text(90, 520, f"Status: {self.status}", "#555555")
         x, y = self._cursor
         draw.polygon(((x, y), (x, y + 16), (x + 11, y + 11)), fill="black", outline="white")
+        if self.viewer is not None:
+            self.viewer.picture = image
         pixels = np.ascontiguousarray(np.asarray(image.convert("RGBA"))[:, :, [2, 1, 0, 3]])
         return CapturedImage(av.VideoFrame.from_ndarray(pixels, "bgra"), started)
 
@@ -242,8 +287,10 @@ class Run:
     detail: str
 
 
-async def run(task: Task, api: ApiKind, model: str, caching: Caching, trace: bool) -> Run:
-    app = App()
+async def run(
+    task: Task, api: ApiKind, model: str, caching: Caching, trace: bool, viewer: Viewer | None
+) -> Run:
+    app = App(viewer=viewer)
     task.prepare(app)
     claude = anthropic.AsyncAnthropic()
     compatible = api is ApiKind.COMPATIBLE
@@ -254,6 +301,9 @@ async def run(task: Task, api: ApiKind, model: str, caching: Caching, trace: boo
         claude, ClaudeSettings(model, Effort.LOW, 16_000, caching)
     )
     defaults, view, asked = client_settings([]), RecordingView(), 0
+    if viewer is not None:
+        viewer.title = f"{task.title}: {task.request}"
+        viewer.texts = view.texts
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         store = Store(Path(folder) / "record.sqlite3")
         settings = ServiceSettings(
@@ -299,6 +349,8 @@ async def run(task: Task, api: ApiKind, model: str, caching: Caching, trace: boo
         await runner.cleanup()
         store.close()
         await claude.close()
+    if viewer is not None:
+        await asyncio.sleep(4)  # time to see the result before the next task
     if trace:
         for e in events:
             print(f"      {e.at - events[0].at:6.1f} {e.kind.value:9} {str(e.body)[:400]}", flush=True)
@@ -325,12 +377,14 @@ async def main() -> None:
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--task", type=int, help="only this one, starting at 0")
     parser.add_argument("--verbose", action="store_true")
+    parser.add_argument("--show", action="store_true", help="open a window showing the simulated screen")
     parser.add_argument("--trace", action="store_true", help="print every recorded event with its time")
     options = parser.parse_args()
     print(f"{options.model}, {WIDTH}x{HEIGHT}, {options.repeat} runs each")
+    viewer = Viewer() if options.show else None
     for task in TASKS if options.task is None else TASKS[options.task : options.task + 1]:
         runs = [
-            await run(task, options.api, options.model, options.caching, options.trace)
+            await run(task, options.api, options.model, options.caching, options.trace, viewer)
             for _ in range(options.repeat)
         ]
         count = len(runs)
