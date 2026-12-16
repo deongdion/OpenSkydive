@@ -375,3 +375,34 @@ async def test_a_refusal_after_a_result_does_not_send_that_result_again(api: Fak
     assert result["tool_use_id"] == "t1"
     assert [part["type"] for part in result["content"]] == ["text"]
     assert request["text"] == "something else"
+
+
+async def test_a_long_compatible_conversation_keeps_its_requests_and_stays_valid(
+    api: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from openskydive.server.model import compatible
+
+    monkeypatch.setattr(compatible, "_MOST_EXCHANGES", 6)
+    monkeypatch.setattr(compatible, "_KEPT_EXCHANGES", 3)
+    conversation = CompatibleModel(api.client, SETTINGS).new_conversation()
+    conversation.add_request("fill in the form")
+    rounds = 10
+    api.replies = [message("tool_use", tool(f"t{i}", "screenshot")) for i in range(rounds)]
+    for i in range(rounds):
+        await conversation.respond(lambda _: None)
+        conversation.add_results([ActionResult(f"t{i}", text=f"step {i}")])
+    last = api.bodies[-1]["messages"]
+    assert len(last) <= 2 * 6 + 1
+    assert "fill in the form" in json.dumps(last[0])
+    # Every result answers a call that is still in the history.
+    calls = {
+        b["id"] for m in last if m["role"] == "assistant" for b in m["content"] if b["type"] == "tool_use"
+    }
+    answers = {
+        b["tool_use_id"]
+        for m in last
+        if m["role"] == "user"
+        for b in m["content"]
+        if b["type"] == "tool_result"
+    }
+    assert answers <= calls
