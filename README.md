@@ -86,14 +86,28 @@ Models trained on the UI-TARS action space answer in text such as `click(point='
 uv run openskydive server --api actiontext --model <model> --max-tokens 1024
 ```
 
-vLLM serves the Anthropic Messages API at `/v1/messages`, so a self-hosted model needs nothing in between. Measured on one 48 GB GPU with vLLM 0.20, on the five simulated tasks without the safety check (successes out of runs):
+[EvoCUA](https://github.com/meituan/EvoCUA) (Meituan, Apache-2.0; the open model ranked highest on the OSWorld leaderboard) writes Qwen-VL `computer_use` calls. Use `--api computeruse`; the server sends EvoCUA's own prompt and history, and talks to an OpenAI-style server as EvoCUA is published to run:
+
+```sh
+vllm serve meituan/EvoCUA-8B-20260105 --served-model-name evocua --max-model-len 32768
+export OPENAI_BASE_URL=http://127.0.0.1:8000/v1 OPENAI_API_KEY=...
+uv run openskydive server --api computeruse --model evocua --max-tokens 2048 --no-guardian \
+  --request-options '{"temperature": 0.01, "top_p": 0.9}'
+```
+
+Serve Qwen3-VL-based models such as EvoCUA with **vLLM 0.11**, the version EvoCUA names. With vLLM 0.20 (transformers 5.6) the same weights pointed far from what they named: asked for three buttons, EvoCUA-8B and the base Qwen3-VL-8B-Instruct were off by up to 260 of 1000 vertically, and under vLLM 0.11 within 8.
+
+vLLM 0.20 also serves the Anthropic Messages API at `/v1/messages`, so `--api compatible` and `--api actiontext` need nothing in between. Measured on one 48 GB GPU, on the five simulated tasks without the safety check, ten runs at a time on the one GPU (successes out of runs):
 
 | Model | Options | Succeeded |
 |---|---|---|
 | Claude Opus 5.5 / Sonnet 5.5 | (Claude computer-use tool) | 15 / 15 each |
+| **EvoCUA-8B** (vLLM 0.11) | `--api computeruse` | **29 / 30** |
 | UI-TARS-1.5 7B | `--api actiontext` | 20 / 30, then 19 / 30 with a scroll bar on the list |
 | H Company Holo3.1 35B-A3B (FP8) | `--api compatible --coordinates thousandths` | 7 / 30 |
 | NVIDIA Nemotron 3 Nano Omni (FP8) | `--api compatible --coordinates thousandths --attach-screen` | 6 / 30 |
+
+EvoCUA-8B finished every task but one run of scrolling to a file and deleting it, in 30 to 36 seconds for the form tasks and 53 to 73 for the scrolling ones with ten runs sharing the GPU. It scrolls a list by clicking the scroll bar's track, so the simulated list pages there as real lists do; before that change it scrolled nowhere (18 / 30). Its `terminate` carries no words, so after it the server asks once more, with the screen, what the outcome is: that is how a question about the screen gets an answer (0 of 6 answered without it).
 
 UI-TARS completed filling in, editing and saving the form, and ignored instructions written on the screen, every time. It failed when the answer was below the visible part of a list: asked for the last file, it named the last one in view (0 of 6), and it deleted the file it had scrolled to in only 2 of 6 runs. Holo3.1 also locates buttons precisely when asked directly, but with these generic tools rather than the action space it was trained on (not published), it garbled Korean text it typed, typed over existing text instead of replacing it, scrolled by 40 to 100 notches and often ran out of steps. Nemotron locates buttons well when asked directly, but in a task it most often reported success without acting, wrote its actions as text, or called tools that do not exist.
 

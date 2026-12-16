@@ -32,6 +32,7 @@ from .model.claude import (
     has_credentials,
 )
 from .model.compatible import CompatibleGuardian, CompatibleModel, Targeting
+from .model.computeruse import ChatEndpoint, ComputerUseModel
 from .model.toolset import CoordinateScale
 from .speech import SpeechError, WhisperSettings, WhisperTranscriber
 from .store import Store
@@ -46,6 +47,7 @@ class ApiKind(StrEnum):
     CLAUDE = "claude"
     COMPATIBLE = "compatible"
     ACTIONTEXT = "actiontext"
+    COMPUTERUSE = "computeruse"
     """A model that writes actions as text in the UI-TARS action space, behind the same kind of API."""
 
     @property
@@ -92,7 +94,8 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
         choices=list(ApiKind),
         default=ApiKind.CLAUDE,
         help="`compatible`: another model behind an Anthropic-style API at ANTHROPIC_BASE_URL; `actiontext`: "
-        "one that answers in UI-TARS action text instead of tool calls",
+        "one that answers in UI-TARS action text instead of tool calls; `computeruse`: one that writes "
+        "Qwen-VL `computer_use` calls as EvoCUA does, behind an OpenAI-style API at OPENAI_BASE_URL",
     )
     parser.add_argument("--model", help="default with --api claude: claude-opus-5-5")
     parser.add_argument("--effort", type=Effort, choices=list(Effort), default=Effort.MEDIUM)
@@ -163,7 +166,7 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
         parser.error("--request-options is for other models than Claude")
     if options.coordinates is not CoordinateScale.PIXELS and options.api is not ApiKind.COMPATIBLE:
         parser.error("--coordinates is for --api compatible; Claude writes pixels")
-    if options.api is ApiKind.ACTIONTEXT and not options.no_guardian:
+    if options.api in (ApiKind.ACTIONTEXT, ApiKind.COMPUTERUSE) and not options.no_guardian:
         parser.error(
             "the safety check needs a model that calls tools, which action-text models do not; "
             "add --no-guardian to run without it"
@@ -230,7 +233,13 @@ async def _purge_regularly(store: Store, days: float, service: Service) -> None:
 
 async def serve(settings: Settings) -> None:
     client = anthropic.AsyncAnthropic()
-    if not has_credentials(client):
+    endpoint = ChatEndpoint.from_environment()
+    if settings.api is ApiKind.COMPUTERUSE:
+        if endpoint is None:
+            sys.exit(
+                "--api computeruse talks to an OpenAI-style server: set OPENAI_BASE_URL (and OPENAI_API_KEY)."
+            )
+    elif not has_credentials(client):
         sys.exit("No Claude credentials found. Run `ant auth login`, or set ANTHROPIC_API_KEY.")
     store = Store(settings.database)
     guardian_type = ClaudeGuardian if settings.api.is_claude else CompatibleGuardian
@@ -251,6 +260,9 @@ async def serve(settings: Settings) -> None:
             )
         case ApiKind.ACTIONTEXT:
             model = ActionTextModel(client, settings.operator)
+        case ApiKind.COMPUTERUSE:
+            assert endpoint is not None
+            model = ComputerUseModel(endpoint, settings.operator)
     service = Service(settings.service, model, guardian, store, transcriber)
     runner = web.AppRunner(service.application())
     await runner.setup()

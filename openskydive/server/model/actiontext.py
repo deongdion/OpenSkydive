@@ -220,7 +220,7 @@ def parse(reply: str, to_screen: Callable[[float, float], Point]) -> Parsed:
             raise ActionTextError(f"there is no action named {name!r}")
 
 
-def _png_size(png: bytes) -> tuple[int, int]:
+def png_size(png: bytes) -> tuple[int, int]:
     width, height = _PNG_SIZE.unpack_from(png, 16)
     return width, height
 
@@ -286,7 +286,7 @@ class ActionTextConversation:
     async def respond(self, on_progress: OnProgress, on_action: OnAction | None = None) -> Reply:
         if self.screen is None:
             return Reply(StopKind.ACTIONS, "", (TakeScreenshot(_call_id()),), Usage())
-        width, height = _png_size(self.screen)
+        width, height = png_size(self.screen)
         seen_width, seen_height = smart_resize(width, height)
 
         def to_screen(x: float, y: float) -> Point:

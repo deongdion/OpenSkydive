@@ -13,9 +13,12 @@ from aiohttp import web
 
 from openskydive.protocol.commands import (
     Annotate,
+    ButtonDown,
+    ButtonUp,
     Click,
     Drag,
     HoldKey,
+    Move,
     Point,
     PressKey,
     Scroll,
@@ -25,6 +28,7 @@ from openskydive.protocol.commands import (
 )
 from openskydive.protocol.keys import Modifier
 from openskydive.protocol.messages import ErrorCode, Platform
+from openskydive.server.model import computeruse
 from openskydive.server.model.actiontext import ActionTextError, parse, smart_resize
 from openskydive.server.model.base import (
     ActionResult,
@@ -581,3 +585,96 @@ def test_broken_action_text_is_refused() -> None:
 def test_positions_are_scaled_from_the_resized_picture() -> None:
     assert smart_resize(1280, 720) == (1288, 728)
     assert smart_resize(2560, 1440)[0] % 28 == 0
+
+
+def _call(arguments: dict[str, Any], action: str = "Do it.") -> str:
+    call = json.dumps({"name": "computer_use", "arguments": arguments})
+    return f"<think>planning</think>\n\nAction: {action}\n<tool_call>\n{call}\n</tool_call>"
+
+
+def test_computer_use_calls_are_read_into_commands() -> None:
+    read = computeruse.parse
+    click = read(_call({"action": "left_click", "coordinate": [500, 250]}, "Click Save."), _seen)
+    assert click.thought == "Click Save."
+    assert click.steps == (Step(Click(at=Point(x=500, y=250))),)
+    assert read(_call({"action": "double_click", "coordinate": [1, 2]}), _seen).steps == (
+        Step(Click(at=Point(x=1, y=2), count=2)),
+    )
+    assert read(_call({"action": "key", "keys": ["ctrl", "s"]}), _seen).steps == (
+        Step(PressKey(chord="ctrl+s")),
+    )
+    typed = read(_call({"action": "type", "text": "Alice\\nBob"}), _seen)
+    assert typed.steps == (Step(TypeText(), "Alice"), Step(PressKey(chord="enter")), Step(TypeText(), "Bob"))
+    scroll = read(_call({"action": "scroll", "pixels": -40, "coordinate": [5, 6]}), _seen)
+    assert scroll.steps == (Step(Scroll(down=15, at=Point(x=5, y=6))),)
+    drag = read(_call({"action": "left_click_drag", "coordinate": [7, 8]}), _seen)
+    assert drag.steps == (Step(ButtonDown()), Step(Move(to=Point(x=7, y=8))), Step(ButtonUp()))
+    done = read(_call({"action": "terminate", "status": "success"}, "The name is saved."), _seen)
+    assert done.finished == "The name is saved." and not done.steps
+    failed = read(_call({"action": "terminate", "status": "failure"}, "No such file."), _seen)
+    assert failed.finished is not None and "could not" in failed.finished
+
+
+def test_broken_computer_use_calls_are_refused() -> None:
+    for reply in (
+        "Action: click it",
+        "<tool_call>{not json}</tool_call>",
+        _call({"action": "fly"}),
+        _call({"action": "left_click", "coordinate": [1]}),
+        _call({"action": "type", "text": ""}),
+    ):
+        with pytest.raises(ActionTextError):
+            computeruse.parse(reply, _seen)
+
+
+async def test_a_computer_use_model_is_driven_over_chat_completions(unused_tcp_port: int) -> None:
+    replies = [
+        _call({"action": "left_click", "coordinate": [999, 499.5]}, "Click the right edge."),
+        _call({"action": "terminate", "status": "success"}, "Done."),
+        "<think>The edge was clicked.</think>\n\nI clicked the right edge.",
+    ]
+    bodies: list[dict[str, Any]] = []
+
+    async def complete(request: web.Request) -> web.Response:
+        assert request.headers["authorization"] == "Bearer secret"
+        bodies.append(await request.json())
+        reply = replies[len(bodies) - 1]
+        return web.json_response(
+            {
+                "choices": [{"message": {"content": reply}}],
+                "usage": {"prompt_tokens": 7, "completion_tokens": 3},
+            }
+        )
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", complete)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "127.0.0.1", unused_tcp_port).start()
+    try:
+        endpoint = computeruse.ChatEndpoint(f"http://127.0.0.1:{unused_tcp_port}/v1", "secret")
+        settings = ClaudeSettings("evocua", Effort.LOW, 256, request_options={"temperature": 0.01})
+        conversation = computeruse.ComputerUseModel(endpoint, settings).new_conversation(Platform.WINDOWS)
+        conversation.add_request("Click the right edge.")
+        conversation.add_screen(_blank_png(1000, 600))
+        first = await conversation.respond(lambda _: None)
+        perform, look = first.actions
+        assert isinstance(perform, Perform) and perform.step == Step(Click(at=Point(x=999, y=300)))
+        assert isinstance(look, TakeScreenshot)
+        assert first.usage.input_tokens == 7
+        conversation.add_results([ActionResult("s", png=_blank_png(1000, 600))])
+        second = await conversation.respond(lambda _: None)
+        assert second.stop is StopKind.FINISHED and second.text == "I clicked the right edge."
+        assert second.usage.input_tokens == 14
+    finally:
+        await runner.cleanup()
+    system, asking, answered, now = bodies[1]["messages"]
+    assert system["role"] == "system" and "computer_use" in system["content"][0]["text"]
+    assert bodies[1]["temperature"] == 0.01 and bodies[1]["model"] == "evocua"
+    assert [part["type"] for part in asking["content"]] == ["image_url", "text"]
+    assert "Click the right edge." in asking["content"][1]["text"]
+    assert answered["role"] == "assistant" and "left_click" in answered["content"][0]["text"]
+    assert [part["type"] for part in now["content"]] == ["image_url"]
+    (report,) = bodies[2]["messages"]
+    assert [part["type"] for part in report["content"]] == ["image_url", "text"]
+    assert "Click the right edge." in report["content"][1]["text"]

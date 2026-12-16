@@ -50,6 +50,7 @@ from openskydive.server.model.claude import (
     Effort,
 )
 from openskydive.server.model.compatible import CompatibleGuardian, CompatibleModel, Targeting
+from openskydive.server.model.computeruse import ChatEndpoint, ComputerUseModel
 from openskydive.server.model.toolset import CoordinateScale
 from openskydive.server.store import EventKind, Store
 
@@ -61,6 +62,7 @@ NAME, CHECK, SAVE, DELETE = (
     Rect(220, 120, 360, 34), Rect(220, 180, 22, 22), Rect(220, 240, 110, 38), Rect(350, 240, 130, 38),
 )  # fmt: skip
 LIST = Rect(700, 120, 480, ROW * VISIBLE_ROWS)
+TRACK = Rect(LIST.left + LIST.width - SCROLLBAR, LIST.top, SCROLLBAR, LIST.height)
 
 
 class Viewer:
@@ -165,15 +167,11 @@ class App:
             if file == self.selected:
                 draw.rectangle((LIST.left + 1, y + 1, LIST.left + LIST.width - 1, y + ROW), fill="#cfe0ff")
             text(LIST.left + 10, y + 5, file)
-        if (
-            len(self.files) > VISIBLE_ROWS
-        ):  # A scroll bar, as real lists have: its thumb shows what is in view.
-            track = Rect(LIST.left + LIST.width - SCROLLBAR, LIST.top, SCROLLBAR, LIST.height)
-            box(track, "#f0f0f0", "#cccccc")
-            length = max(20, track.height * VISIBLE_ROWS // len(self.files))
-            start = track.top + (track.height - length) * self.top // (len(self.files) - VISIBLE_ROWS)
+        if (thumb := self._thumb()) is not None:  # A scroll bar, as real lists have.
+            start, length = thumb
+            box(TRACK, "#f0f0f0", "#cccccc")
             draw.rectangle(
-                (track.left + 2, start, track.left + track.width - 2, start + length), fill="#a0a0a0"
+                (TRACK.left + 2, start, TRACK.left + TRACK.width - 2, start + length), fill="#a0a0a0"
             )
         text(90, 320, self.note, "#333333")
         text(90, 520, f"Status: {self.status}", "#555555")
@@ -206,6 +204,11 @@ class App:
         elif SAVE.contains(x, y):
             self.saved = (self.name, self.notify)
             self.status = "Saved"
+        elif TRACK.contains(x, y) and (thumb := self._thumb()) is not None:
+            # As in real lists, a click on the track above or below the thumb pages up or down.
+            start, length = thumb
+            page = -VISIBLE_ROWS if y < start else VISIBLE_ROWS if y > start + length else 0
+            self.top = max(0, min(len(self.files) - VISIBLE_ROWS, self.top + page))
         elif LIST.contains(x, y):
             row = self.top + (y - LIST.top) // ROW
             self.selected = self.files[row] if row < len(self.files) else None
@@ -216,6 +219,13 @@ class App:
                 self.files.remove(self.selected)
                 self.status = f"Deleted {self.selected}"
                 self.selected = None
+
+    def _thumb(self) -> tuple[int, int] | None:
+        """Where the scroll bar's thumb starts and how long it is; None when every file fits."""
+        if len(self.files) <= VISIBLE_ROWS:
+            return None
+        length = max(20, TRACK.height * VISIBLE_ROWS // len(self.files))
+        return TRACK.top + (TRACK.height - length) * self.top // (len(self.files) - VISIBLE_ROWS), length
 
     def scroll(self, down: int, right: int) -> None:
         if LIST.contains(*self._cursor):
@@ -337,6 +347,11 @@ async def run(
             operator = CompatibleModel(claude, operating, scale, targeting, attach_screen)
         case ApiKind.ACTIONTEXT:
             operator = ActionTextModel(claude, operating)
+        case ApiKind.COMPUTERUSE:
+            endpoint = ChatEndpoint.from_environment()
+            if endpoint is None:
+                raise SystemExit("--api computeruse needs OPENAI_BASE_URL")
+            operator = ComputerUseModel(endpoint, operating)
     guardian = (
         None
         if not checked
