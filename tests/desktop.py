@@ -136,8 +136,11 @@ async def test_operates_a_real_window(system, target: Target) -> None:
     before, after, rest = session.model.results
     assert [r.text for r in rest if r.failed] == []
 
+    # A corner of the pad: its centre may be under the mouse pointer, which the capture includes.
+    pad_left, pad_top, *_ = next(e for e in target.events if e["kind"] == "ready")["pad"]
+    corner = (pad_left + 10, pad_top + 10)
     with Image.open(io.BytesIO(before[0].png)) as image:
-        assert max(abs(a - b) for a, b in zip(image.getpixel(pad), (0x20, 0x40, 0xC0), strict=True)) <= 3
+        assert max(abs(a - b) for a, b in zip(image.getpixel(corner), (0x20, 0x40, 0xC0), strict=True)) <= 3
     assert not any(r.failed for r in after)
     press = next(e for e in target.events if e["kind"] == "press")
     left, top, *_ = next(e for e in target.events if e["kind"] == "ready")["pad"]
