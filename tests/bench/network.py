@@ -13,7 +13,7 @@ from pathlib import Path
 from aiohttp import web
 from system import Probe, ScrollingScreen
 
-sys.path.insert(0, str(Path(__file__).parents[1] / "tests"))
+sys.path.insert(0, str(Path(__file__).parents[1]))
 from harness import FakeInput, RecordingView, ScriptedModel
 
 from openskydive.client.activity import UserActivity

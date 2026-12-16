@@ -33,7 +33,7 @@ FrameSink = Callable[[FrameMessage], None]
 class VideoSettings:
     fps: int
     qp: int
-    """Constant, because a rate-controlled picture stays blurred after scrolling (bench/settling.py)."""
+    """Constant, because a rate-controlled picture stays blurred after scrolling (tests/bench/settling.py)."""
     preset: str
     max_unacknowledged: int
     """Frames on the way to the server. Newer pictures are dropped while this many are outstanding."""

@@ -20,7 +20,7 @@ from typing import Any
 
 from aiohttp import web
 
-sys.path.insert(0, str(Path(__file__).parents[1] / "tests"))
+sys.path.insert(0, str(Path(__file__).parents[1]))
 from harness import FakeInput, FakeScreen, RecordingView, ScriptedModel, acts, says
 
 from openskydive.client.activity import UserAction, UserActivity

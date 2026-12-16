@@ -20,7 +20,7 @@ from pathlib import Path
 from aiohttp import web
 from pages import scrolling_pages
 
-sys.path.insert(0, str(Path(__file__).parents[1] / "tests"))
+sys.path.insert(0, str(Path(__file__).parents[1]))
 from harness import FakeInput, RecordingView, ScriptedModel, says
 
 from openskydive.client.activity import UserActivity

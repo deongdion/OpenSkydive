@@ -22,7 +22,7 @@ import numpy as np
 from aiohttp import web
 from PIL import Image, ImageDraw, ImageFont
 
-sys.path.insert(0, str(Path(__file__).parents[1] / "tests"))
+sys.path.insert(0, str(Path(__file__).parents[1]))
 from harness import RecordingView
 
 from openskydive.client.activity import UserActivity
