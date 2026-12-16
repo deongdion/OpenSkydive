@@ -38,6 +38,8 @@ from openskydive.protocol.messages import TurnOutcome
 from openskydive.server.__main__ import ApiKind
 from openskydive.server.app import Service, ServiceSettings
 from openskydive.server.model.claude import (
+    GUARDIAN_MAX_TOKENS,
+    OPERATOR_MAX_TOKENS,
     Caching,
     ClaudeGuardian,
     ClaudeModel,
@@ -288,17 +290,23 @@ class Run:
 
 
 async def run(
-    task: Task, api: ApiKind, model: str, caching: Caching, trace: bool, viewer: Viewer | None
+    task: Task,
+    api: ApiKind,
+    model: str,
+    caching: Caching,
+    max_tokens: int,
+    trace: bool,
+    viewer: Viewer | None,
 ) -> Run:
     app = App(viewer=viewer)
     task.prepare(app)
     claude = anthropic.AsyncAnthropic()
     compatible = api is ApiKind.COMPATIBLE
     operator = (CompatibleModel if compatible else ClaudeModel)(
-        claude, ClaudeSettings(model, Effort.MEDIUM, 64_000, caching)
+        claude, ClaudeSettings(model, Effort.MEDIUM, max_tokens, caching)
     )
     guardian = (CompatibleGuardian if compatible else ClaudeGuardian)(
-        claude, ClaudeSettings(model, Effort.LOW, 16_000, caching)
+        claude, ClaudeSettings(model, Effort.LOW, min(GUARDIAN_MAX_TOKENS, max_tokens), caching)
     )
     defaults, view, asked = client_settings([]), RecordingView(), 0
     if viewer is not None:
@@ -374,6 +382,7 @@ async def main() -> None:
     parser.add_argument("--api", type=ApiKind, choices=list(ApiKind), default=ApiKind.CLAUDE)
     parser.add_argument("--model", default="claude-opus-5-5")
     parser.add_argument("--caching", type=Caching, choices=list(Caching), default=Caching.ON)
+    parser.add_argument("--max-tokens", type=int, default=OPERATOR_MAX_TOKENS)
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--task", type=int, help="only this one, starting at 0")
     parser.add_argument("--verbose", action="store_true")
@@ -384,7 +393,9 @@ async def main() -> None:
     viewer = Viewer() if options.show else None
     for task in TASKS if options.task is None else TASKS[options.task : options.task + 1]:
         runs = [
-            await run(task, options.api, options.model, options.caching, options.trace, viewer)
+            await run(
+                task, options.api, options.model, options.caching, options.max_tokens, options.trace, viewer
+            )
             for _ in range(options.repeat)
         ]
         count = len(runs)

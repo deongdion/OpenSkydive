@@ -18,7 +18,16 @@ import anthropic
 from aiohttp import web
 
 from .app import Service, ServiceSettings
-from .model.claude import Caching, ClaudeGuardian, ClaudeModel, ClaudeSettings, Effort, has_credentials
+from .model.claude import (
+    GUARDIAN_MAX_TOKENS,
+    OPERATOR_MAX_TOKENS,
+    Caching,
+    ClaudeGuardian,
+    ClaudeModel,
+    ClaudeSettings,
+    Effort,
+    has_credentials,
+)
 from .model.compatible import CompatibleGuardian, CompatibleModel
 from .speech import SpeechError, WhisperSettings, WhisperTranscriber
 from .store import Store
@@ -70,6 +79,12 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
         default=Caching.ON,
         help="off behind a proxy that marks the request for caching itself",
     )
+    parser.add_argument(
+        "--max-tokens",
+        type=int,
+        default=OPERATOR_MAX_TOKENS,
+        help="longest reply; keep it below the context length of a model served with --api compatible",
+    )
     parser.add_argument("--guardian-model", help="model of the safety check (default: the same as --model)")
     parser.add_argument("--no-guardian", action="store_true", help="run steps without a safety check")
     parser.add_argument(
@@ -87,6 +102,8 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
     if options.retention_days <= 0:
         parser.error("--retention-days must be more than 0")
 
+    if options.max_tokens < 1:
+        parser.error("--max-tokens must be at least 1")
     if options.model is None and options.api is ApiKind.COMPATIBLE:
         parser.error("--api compatible needs --model")
 
@@ -98,10 +115,17 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
         port=options.port,
         database=options.data / "record.sqlite3",
         retention_days=options.retention_days,
-        operator=ClaudeSettings(model, options.effort, max_tokens=64_000, caching=options.caching),
+        operator=ClaudeSettings(
+            model, options.effort, max_tokens=options.max_tokens, caching=options.caching
+        ),
         guardian=None
         if options.no_guardian
-        else ClaudeSettings(guardian_model, Effort.LOW, max_tokens=16_000, caching=options.caching),
+        else ClaudeSettings(
+            guardian_model,
+            Effort.LOW,
+            max_tokens=min(GUARDIAN_MAX_TOKENS, options.max_tokens),
+            caching=options.caching,
+        ),
         api=options.api,
         service=ServiceSettings(
             token=token or secrets.token_urlsafe(32),

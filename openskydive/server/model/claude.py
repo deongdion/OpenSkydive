@@ -45,6 +45,10 @@ from .base import (
 from .toolset import TOOLSET_NAME, TOOLSET_TYPE, Member, definitions, translate
 
 # Image limits of Claude 4.7 and later, from the vision documentation.
+OPERATOR_MAX_TOKENS = 64_000
+GUARDIAN_MAX_TOKENS = 16_000
+"""Output limits per reply. A model served with a smaller context needs `--max-tokens` below its context
+length, or every request is refused."""
 IMAGE_LIMITS = ImageLimits(max_edge=2576, max_tokens=4784, patch=28)
 
 _COMPACTION_BETA = "compact-2026-01-12"
