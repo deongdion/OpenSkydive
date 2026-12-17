@@ -18,6 +18,8 @@ from pathlib import Path
 import anthropic
 from aiohttp import web
 
+from openskydive.protocol.geometry import Size
+
 from .app import Service, ServiceSettings
 from .model.actiontext import ActionTextModel
 from .model.base import Model
@@ -144,6 +146,13 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
     parser.add_argument("--guardian-model", help="model of the safety check (default: the same as --model)")
     parser.add_argument("--no-guardian", action="store_true", help="run steps without a safety check")
     parser.add_argument(
+        "--screenshot",
+        type=_size,
+        default=Size(1920, 1080),
+        help="largest screenshot sent to the model, as WIDTHxHEIGHT; smaller costs fewer tokens, and it "
+        "is rounded up to the model's image patches (default: %(default)s, see Performance in README.md)",
+    )
+    parser.add_argument(
         "--speech-model",
         help="take spoken requests, recognised by this Whisper model on this machine, such as small or "
         "large-v3-turbo (needs the speech extra; downloaded on first use)",
@@ -212,6 +221,7 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
             start_seconds=10,
             heartbeat=10,
             step_limit=options.step_limit,
+            screenshot=options.screenshot,
         ),
         token_is_new=token is None,
         speech=None
@@ -221,6 +231,17 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
         targeting=options.targeting,
         attach_screen=options.attach_screen,
     )
+
+
+def _size(text: str) -> Size:
+    width, _, height = text.lower().partition("x")
+    try:
+        size = Size(int(width), int(height))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not WIDTHxHEIGHT: {text!r}") from None
+    if size.width < 64 or size.height < 64:
+        raise argparse.ArgumentTypeError("a screenshot smaller than 64x64 shows nothing useful")
+    return size
 
 
 def _is_loopback(host: str) -> bool:

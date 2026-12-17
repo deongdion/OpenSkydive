@@ -9,6 +9,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 
+from openskydive.protocol.geometry import Size
 from openskydive.protocol.messages import (
     MAX_REQUEST_CHARS,
     AssistantText,
@@ -73,13 +74,15 @@ class Session:
         answer_seconds: float,
         step_limit: int,
         transcriber: Transcriber | None = None,
+        screenshot: Size | None = None,
     ) -> None:
         self.id = uuid.uuid4().hex
         """Secret: whoever knows it can resume the session."""
         self.label = hashlib.sha256(self.id.encode()).hexdigest()[:12]
         """For logs, which may be read by others."""
         self.platform = platform
-        self.desktop = RemoteDesktop(model.image_limits, reconnect_seconds, frame_seconds, answer_seconds)
+        limits = model.image_limits if screenshot is None else model.image_limits.within(screenshot)
+        self.desktop = RemoteDesktop(limits, reconnect_seconds, frame_seconds, answer_seconds)
         self._store = store
         hooks = AgentHooks(say=self._say, ask_user=self._ask_user, record=self._record)
         self._agent = Agent(model, guardian, self.desktop, hooks, step_limit, platform)

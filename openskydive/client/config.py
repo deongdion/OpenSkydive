@@ -56,6 +56,13 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
     parser.add_argument("--display", type=int, default=0, help="display number, starting at 0")
     parser.add_argument("--fps", type=int, default=15, help="pictures per second (default: %(default)s)")
     parser.add_argument("--qp", type=int, default=23, help="H.264 quantizer, lower is sharper")
+    parser.add_argument(
+        "--settle",
+        type=float,
+        default=0.5,
+        help="end the model's waits once the screen has changed and then stayed still this many seconds; "
+        "0 waits the full time (default: %(default)s)",
+    )
     once = parser.add_mutually_exclusive_group()
     once.add_argument("--request", help="run one request without a window, then exit")
     once.add_argument(
@@ -69,6 +76,8 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
     token = os.environ.get(TOKEN_VARIABLE)
     if not token:
         parser.error(f"set {TOKEN_VARIABLE} to the token the server printed")
+    if options.settle < 0:
+        parser.error("--settle cannot be negative")
     if options.fps < 1:
         parser.error("--fps must be at least 1")
     try:
@@ -80,7 +89,13 @@ def parse_settings(arguments: list[str] | None = None) -> Settings:
         video=VideoSettings(
             fps=options.fps, qp=options.qp, preset="veryfast", max_unacknowledged=2, reopen_delay=0.5
         ),
-        inputs=InputSettings(pointer_speed=5_000, pointer_interval=0.008, press_seconds=0.03, text_chunk=16),
+        inputs=InputSettings(
+            pointer_speed=5_000,
+            pointer_interval=0.008,
+            press_seconds=0.03,
+            text_chunk=16,
+            settle_seconds=options.settle,
+        ),
         display=options.display,
         request=options.request,
         request_audio=options.request_audio,

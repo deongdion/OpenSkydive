@@ -178,6 +178,8 @@ class VideoPipeline:
                 return
             self._native = captured.image
             if len(self._unacknowledged) >= self._settings.max_unacknowledged:
+                # Dropped without a comparison: it may differ, and a wait must not end on it.
+                self._ledger.note_change(captured.captured_at_us)
                 return
             keyframe = self._keyframe_needed
             self._keyframe_needed = False
@@ -205,6 +207,7 @@ class VideoPipeline:
         else:
             kind, payload = self._encoder.encode(picture)
             self._previous = picture
+            self._ledger.note_change(captured.captured_at_us)
 
         self._sequence += 1
         message = FrameMessage(

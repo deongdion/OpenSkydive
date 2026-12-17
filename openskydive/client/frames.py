@@ -41,7 +41,18 @@ class FrameLedger:
     def __init__(self, capacity: int) -> None:
         self._capacity = capacity
         self._frames: OrderedDict[int, SentFrame] = OrderedDict()
+        self._last_change_us = -1
         self._lock = threading.Lock()
+
+    def note_change(self, captured_at_us: int) -> None:
+        """The picture captured then differed from the one before, or may have: it was not compared."""
+        with self._lock:
+            self._last_change_us = max(self._last_change_us, captured_at_us)
+
+    def last_change_us(self) -> int:
+        """When the screen was last seen to change; -1 if never."""
+        with self._lock:
+            return self._last_change_us
 
     def add(self, frame: SentFrame) -> None:
         with self._lock:

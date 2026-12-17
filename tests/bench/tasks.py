@@ -33,10 +33,10 @@ from openskydive.client.clock import now_us
 from openskydive.client.config import parse_settings as client_settings
 from openskydive.client.connection import ClientSession, ConnectionSettings
 from openskydive.protocol.commands import MouseButton
-from openskydive.protocol.geometry import Rect
+from openskydive.protocol.geometry import Rect, Size
 from openskydive.protocol.keys import KeyChord, Modifier, NamedKey
 from openskydive.protocol.messages import TurnOutcome
-from openskydive.server.__main__ import ApiKind
+from openskydive.server.__main__ import ApiKind, _size
 from openskydive.server.app import Service, ServiceSettings
 from openskydive.server.model.actiontext import ActionTextModel
 from openskydive.server.model.base import Model
@@ -120,13 +120,18 @@ class App:
     top: int = 0
     status: str = "Ready"
     all_selected: bool = False
-    region: Rect = field(default_factory=lambda: Rect(0, 0, WIDTH, HEIGHT))
+    scale: int = 1
+    """Shown this many times larger, as on a high-density display; the layout is the same."""
+    region: Rect = field(init=False)
     _cursor: tuple[int, int] = (640, 600)
     _codes: list[Modifier | NamedKey | str] = field(default_factory=list)
     _held: set[Modifier | NamedKey | str] = field(default_factory=set)
     viewer: Viewer | None = None
 
     # Screen
+
+    def __post_init__(self) -> None:
+        self.region = Rect(0, 0, WIDTH * self.scale, HEIGHT * self.scale)
 
     def grab(self) -> CapturedImage:
         time.sleep(1 / 15)
@@ -177,6 +182,8 @@ class App:
         text(90, 520, f"Status: {self.status}", "#555555")
         x, y = self._cursor
         draw.polygon(((x, y), (x, y + 16), (x + 11, y + 11)), fill="black", outline="white")
+        if self.scale > 1:
+            image = image.resize((WIDTH * self.scale, HEIGHT * self.scale), Image.Resampling.LANCZOS)
         if self.viewer is not None:
             self.viewer.picture = image
         pixels = np.ascontiguousarray(np.asarray(image.convert("RGBA"))[:, :, [2, 1, 0, 3]])
@@ -188,10 +195,11 @@ class App:
     # Input
 
     def cursor(self) -> tuple[int, int]:
-        return self._cursor
+        x, y = self._cursor
+        return x * self.scale, y * self.scale
 
     def move(self, x: int, y: int, held: MouseButton | None) -> None:
-        self._cursor = (x, y)
+        self._cursor = (x // self.scale, y // self.scale)
 
     def button(self, button: MouseButton, down: bool, click_count: int) -> None:
         if down or button is not MouseButton.LEFT:
@@ -333,8 +341,10 @@ async def run(
     checked: bool,
     trace: bool,
     viewer: Viewer | None,
+    scale_up: int = 1,
+    screenshot: Size | None = None,
 ) -> Run:
-    app = App(viewer=viewer)
+    app = App(viewer=viewer, scale=scale_up)
     task.prepare(app)
     claude = anthropic.AsyncAnthropic()
     compatible = not api.is_claude
@@ -368,7 +378,15 @@ async def run(
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         store = Store(Path(folder) / "record.sqlite3")
         settings = ServiceSettings(
-            "t", 1, 5, 10, answer_seconds=30, start_seconds=5, heartbeat=30, step_limit=30
+            "t",
+            1,
+            5,
+            10,
+            answer_seconds=30,
+            start_seconds=5,
+            heartbeat=30,
+            step_limit=30,
+            screenshot=screenshot,
         )
         runner = web.AppRunner(Service(settings, operator, guardian, store).application(), shutdown_timeout=1)
         await runner.setup()
@@ -455,9 +473,14 @@ async def main() -> None:
     parser.add_argument("--task", type=int, help="only this one, starting at 0")
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--show", action="store_true", help="open a window showing the simulated screen")
+    parser.add_argument("--scale", type=int, default=1, help="show the screen this many times larger")
+    parser.add_argument("--screenshot", type=_size, help="largest screenshot sent to the model, WIDTHxHEIGHT")
     parser.add_argument("--trace", action="store_true", help="print every recorded event with its time")
     options = parser.parse_args()
-    print(f"{options.model}, {WIDTH}x{HEIGHT}, {options.repeat} runs each")
+    shown = f"{WIDTH * options.scale}x{HEIGHT * options.scale}"
+    print(
+        f"{options.model}, {shown} screen, screenshots up to {options.screenshot}, {options.repeat} runs each"
+    )
     viewer = Viewer() if options.show else None
     for task in TASKS if options.task is None else TASKS[options.task : options.task + 1]:
         runs = [
@@ -474,6 +497,8 @@ async def main() -> None:
                 not options.no_guardian,
                 options.trace,
                 viewer,
+                options.scale,
+                options.screenshot,
             )
             for _ in range(options.repeat)
         ]

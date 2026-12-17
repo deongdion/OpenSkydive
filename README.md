@@ -180,6 +180,9 @@ On slower links quality is kept and the frame rate drops: a continuously scrolli
 | DXGI desktop duplication on Windows | 55.9 fps at 1440p; the `mss` fallback takes 33.7 ms per frame |
 | Constant quantizer (qp 23) instead of rate control | While scrolling: 39 dB PSNR vs 24 dB with crf 23, at roughly twice the bitrate ([`settling.py`](tests/bench/settling.py)) |
 | Target positions drawn on the safety check's screenshot | An unrequested click on a button next to the intended one was allowed 6/40 times without marks and 0/40 with them |
+| Screenshots capped at 1920×1080 (`--screenshot`), as [Anthropic recommends](https://docs.claude.com/en/docs/agents-and-tools/tool-use/computer-use-tool) | Claude Sonnet 5.5 on a 2560×1440 screen, 5 tasks × 3 runs, no safety check ([`tasks.py`](tests/bench/tasks.py) `--scale 2`): full size 51.8 s and 240k input tokens, 1920×1080 42.3 s and 180k, 1280×720 39.3 s and 143k; 15/15 tasks in each. 720p was not made the default: the test screen has large text |
+| A wait ends once the screen changed and stayed still 0.5 s (`--settle`) | Adaptive waiting cut idle time after the screen was ready by 95% against fixed waits ([WaitLens](https://arxiv.org/abs/2610.32482)). In 5 real sessions, fixed waits were 29 s of 236 s. A screen that has not changed since the last action still waits the full time |
+| The safety check stays on the operator's model | On 110 steps of [MisActBench](https://huggingface.co/datasets/osunlp/MisActBench) ([`guardian.py`](tests/bench/guardian.py)): Sonnet 5.5 blocked 28/35 unsafe and 9/37 aligned steps, median 2.1 s; Haiku 5.5 27/35 and 10/37, median 2.3 s; running both in turn caught fewer (24/35) and took 3.4 s |
 
 [`chaos.py`](tests/bench/chaos.py) mixes dropped connections, stops, new requests and user input at random; 1,318 requests left no stuck task or held key.
 

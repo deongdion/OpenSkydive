@@ -154,3 +154,36 @@ async def test_a_drawing_outside_the_screenshot_is_refused(rig: Rig) -> None:
     rig.executor.overlay = RecordingOverlay()
     rig.begin(Annotate(shape=Shape.ARROW, start=Point(x=1, y=1), end=Point(x=500, y=1)))
     assert (await rig.result()).reason is ReasonCode.OUT_OF_BOUNDS
+
+
+async def _timed_wait(settle: float, change_after: float | None) -> float:
+    """Seconds a 2-second wait took after a key press, the screen changing `change_after` in or never."""
+    rig = Rig(FakeInput())
+    rig.executor._settings = InputSettings(
+        pointer_speed=20_000, pointer_interval=0.002, press_seconds=0.002, text_chunk=4, settle_seconds=settle
+    )
+    try:
+        rig.begin(PressKey(chord="x"))
+        await rig.result()
+        if change_after is not None:
+            loop = asyncio.get_running_loop()
+            loop.call_later(change_after, lambda: rig.ledger.note_change(now_us()))
+        started = asyncio.get_running_loop().time()
+        rig.begin(Wait(duration_ms=2_000))
+        assert (await rig.result()).status is CommandStatus.SUCCEEDED
+        return asyncio.get_running_loop().time() - started
+    finally:
+        await rig.executor.close()
+
+
+async def test_a_wait_ends_once_the_screen_has_changed_and_settled() -> None:
+    assert await _timed_wait(settle=0.2, change_after=0.1) < 0.6
+
+
+async def test_a_wait_on_an_unchanged_screen_runs_its_full_time() -> None:
+    # Nothing changed since the key: the application may still be working on it.
+    assert await _timed_wait(settle=0.2, change_after=None) >= 1.95
+
+
+async def test_without_settling_a_wait_runs_its_full_time() -> None:
+    assert await _timed_wait(settle=0, change_after=0.1) >= 1.95

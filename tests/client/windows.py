@@ -122,9 +122,9 @@ def test_a_key_release_is_not_the_person_acting() -> None:
 
 
 def test_the_window_below_is_one_the_person_could_use() -> None:
-    import tkinter as tk
+    from openskydive.client.window import new_root
 
-    root = tk.Tk()
+    root = new_root()
     try:
         root.update()
         own = int(root.wm_frame(), 16)

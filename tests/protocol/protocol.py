@@ -113,3 +113,14 @@ def test_audio_round_trip() -> None:
 def test_malformed_audio_is_refused(data: bytes) -> None:
     with pytest.raises(BinaryFormatError):
         unpack_binary(data)
+
+
+def test_limits_can_be_lowered_to_a_screenshot_size() -> None:
+    from openskydive.protocol.geometry import ImageLimits, Size
+
+    model = ImageLimits(max_edge=2576, max_tokens=4784, patch=28)
+    hd = model.within(Size(1920, 1080))
+    assert hd.max_tokens == 69 * 39 and hd.max_edge == 1932
+    # A 1440p screen is sent at about 1080p, rounded up to the model's 28-pixel patches.
+    assert hd.fit(Size(2560, 1440)) == Size(1932, 1086)
+    assert model.within(Size(4000, 3000)) == model  # Never above what the model takes.

@@ -61,6 +61,10 @@ class InputSettings:
     """How long a key or button stays down."""
     text_chunk: int
     """Characters sent at once; user input is checked in between."""
+    settle_seconds: float = 0.0
+    """A wait ends early once the screen, having changed since the last action, stays still this long.
+    0 always waits the full time. Adaptive waiting cut GUI agents' idle time after the screen was ready
+    by 95% against fixed waits (WaitLens, arXiv 2610.32482)."""
 
 
 class _NotDone(Exception):
@@ -113,6 +117,8 @@ class CommandExecutor:
         self.overlay: Overlay | None = None
         """Where the model's drawings go; without one, drawing fails."""
         self._held_button: MouseButton | None = None
+        self._acted_at_us = -1
+        """When the last command that touched the mouse or keyboard finished."""
         self._held_keys: list[int] = []
         self._worker = asyncio.create_task(self._run(), name="commands")
 
@@ -187,6 +193,8 @@ class CommandExecutor:
             cursor: Point | None = None
             try:
                 cursor = await self._execute(pending)
+                if begin.command.device is not InputDevice.NONE:
+                    self._acted_at_us = now_us()
             except _NotDone as error:
                 outcome = error
             except UnmappedKeyError as error:
@@ -274,7 +282,7 @@ class CommandExecutor:
             case TypeText():
                 await self._type(pending.text)
             case Wait(duration_ms=duration):
-                await self._pause(duration / 1_000)
+                await self._wait(duration / 1_000)
             case Inspect(top_left=a, bottom_right=b):
                 if b.x <= a.x or b.y <= a.y or b.x > frame.size.width or b.y > frame.size.height:
                     raise _NotDone(
@@ -309,6 +317,21 @@ class CommandExecutor:
         self._check_interrupted()
 
     # Steps
+
+    async def _wait(self, seconds: float) -> None:
+        """The model's wait for something to happen on screen. A screen that has not changed since the
+        last action may still be loading, so only one that changed and then stopped ends it early."""
+        quiet = self._settings.settle_seconds
+        if quiet <= 0:
+            await self._pause(seconds)
+            return
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + seconds
+        while (left := deadline - loop.time()) > 0:
+            changed = self._ledger.last_change_us()
+            if changed > self._acted_at_us and now_us() - changed >= quiet * 1_000_000:
+                return
+            await self._pause(min(left, quiet / 4))
 
     async def _pause(self, seconds: float) -> None:
         """Sleep, but stop at once when interrupted."""

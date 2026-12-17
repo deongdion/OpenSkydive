@@ -51,6 +51,8 @@ class ServiceSettings:
     start_seconds: float
     heartbeat: float
     step_limit: int
+    screenshot: Size | None = None
+    """The largest screenshot sent to the model; None sends what the model takes at most."""
 
 
 class _Reject(Exception):
@@ -191,6 +193,7 @@ class Service:
         if len(self._entries) >= self._settings.max_sessions:
             raise _Reject(ErrorCode.TOO_MANY_SESSIONS, "the server has no room for another session")
         session = Session(
+            screenshot=self._settings.screenshot,
             platform=start.platform,
             model=self._model,
             guardian=self._guardian,
