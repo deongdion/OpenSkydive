@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
@@ -79,6 +80,16 @@ def _describe(result: CommandResult) -> str:
         parts.append(f"({result.reason.value})")
     text = " ".join(parts)
     return f"{text}: {result.detail}" if result.detail else text
+
+
+@dataclass(frozen=True, slots=True)
+class SafetyRecord:
+    """A safety check as stored: the verdict, and how long the check model took to give it."""
+
+    allowed: bool
+    action: str
+    explanation: str
+    seconds: float
 
 
 _SHOWN_TYPING = 80
@@ -360,11 +371,14 @@ class Agent:
         points = _positions(steps, cursor)
         marked = Screenshot(shot.sequence, await asyncio.to_thread(mark_positions, shot.png, points))
         question = SafetyQuestion(self._trusted_now(), steps, marked, done)
+        started = time.monotonic()
         try:
             verdict = await self._guardian.judge(question)
         except ModelError as error:
             verdict = Verdict(False, "", f"The safety check could not run: {error}.")
-        await self._hooks.record(EventKind.SAFETY, verdict)
+        took = time.monotonic() - started
+        checked = SafetyRecord(verdict.allowed, verdict.action, verdict.explanation, took)
+        await self._hooks.record(EventKind.SAFETY, checked)
         if verdict.allowed:
             return True
         approved = await self._hooks.ask_user(verdict)
