@@ -65,15 +65,20 @@ _ROOT_ATTEMPTS = 5
 _ROOT_RETRY_SECONDS = 0.2
 
 
+# What Tcl and Tk report when a file they read at start could not be read.
+_START_FAILURES = ("init.tcl", "tk.tcl", "tcl_findLibrary")
+
+
 def new_root() -> tk.Tk:
-    # Tcl reads its init.tcl at start. On Windows that read has failed with "couldn't read file ...:
-    # No error" (seen twice on CI runners), which fits a file briefly held by another process such
-    # as a virus scanner or a second Tcl starting at the same time. It has not been reproduced here.
+    # Tcl and Tk read their library scripts at start. On Windows those reads fail now and then: "couldn't
+    # read file ...init.tcl: No error" on CI runners, and "Can't find a usable tk.tcl" or "invalid command
+    # name tcl_findLibrary" here, about 1 in 9 test runs, when several Tk start in the same process. The
+    # next attempt works.
     for attempt in range(_ROOT_ATTEMPTS):
         try:
             return tk.Tk()
         except tk.TclError as error:
-            if "init.tcl" not in str(error) or attempt == _ROOT_ATTEMPTS - 1:
+            if not any(f in str(error) for f in _START_FAILURES) or attempt == _ROOT_ATTEMPTS - 1:
                 raise
             time.sleep(_ROOT_RETRY_SECONDS)
     raise AssertionError("unreachable")
